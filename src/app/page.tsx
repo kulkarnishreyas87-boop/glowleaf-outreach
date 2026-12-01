@@ -245,6 +245,7 @@ export default function Home() {
                 <h2>Sample files</h2>
                 <p className="sub">Try the flow without real creators. Test addresses are never emailed.</p>
                 <div className="grid">
+                  <a className="btn btn-ghost" href="/samples/glowleaf_sample_dataset.xlsx" download>★ 12-creator sample dataset</a>
                   <a className="btn btn-ghost" href="/samples/sample_campaign.xlsx" download>✓ 10-creator campaign</a>
                   <a className="btn btn-ghost" href="/samples/bad_roster.xlsx" download>✕ Roster with errors</a>
                   <a className="btn btn-ghost" href="/samples/missing_sheet.xlsx" download>✕ Missing sheet</a>
