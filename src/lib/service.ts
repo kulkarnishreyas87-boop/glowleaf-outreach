@@ -1,0 +1,191 @@
+import { randomUUID } from "node:crypto";
+import type { Campaign, EmailRecord, InviteRecord, ValidationIssue } from "./types";
+import { parseRoster } from "./roster";
+import { allClosed, applyReply, applyTick, newState, offerDraft, summaryLines, type Draft } from "./engine";
+import { readReply } from "./reader";
+import { getMailer } from "./mailer";
+import * as store from "./store";
+
+export const DEFAULT_TIMING = { reminder_after_min: 30, no_response_after_min: 30, deadline_min: 120 };
+
+const FROM = () => process.env.EMAIL_FROM || "Glowleaf Partnerships <partnerships@srota.online>";
+
+async function send(c: Campaign | null, d: Draft, to: string, inviteId: string | null, now: string): Promise<EmailRecord> {
+  let delivery: string;
+  const optedOutHere = !!c?.invites.some((x) => x.creator.email === to && x.state.opted_out);
+  if (d.audience === "creator" && (optedOutHere || (await store.isDnc(to)))) delivery = "skipped (creator asked not to be emailed)";
+  else delivery = (await getMailer()({ to, subject: d.subject, text: d.body, idempotencyKey: c ? `${c.id}:${inviteId}:${d.kind}:${now}` : undefined })).delivery;
+  const rec: EmailRecord = { id: randomUUID(), at: now, direction: "out", kind: d.kind, invite_id: inviteId, to, from: FROM(), subject: d.subject, body: d.body, delivery };
+  c?.emails.push(rec);
+  return rec;
+}
+
+async function sendAll(c: Campaign, r: InviteRecord, drafts: Draft[], now: string) {
+  for (const d of drafts) await send(c, d, d.audience === "creator" ? r.creator.email : r.invite.manager_email, r.invite.invite_id, now);
+}
+
+/** Sends the summary once every invite is closed. Each manager gets the lines for their invites. */
+async function maybeSummary(c: Campaign, now: string) {
+  if (c.summary || !allClosed(c)) return;
+  const text = summaryLines(c.invites).join("\n");
+  const byManager = new Map<string, InviteRecord[]>();
+  for (const r of c.invites) byManager.set(r.invite.manager_email, [...(byManager.get(r.invite.manager_email) ?? []), r]);
+  for (const [mgr, list] of byManager) {
+    await send(c, { kind: "summary", audience: "manager", subject: "Creator outreach summary", body: summaryLines(list).join("\n") }, mgr, null, now);
+  }
+  c.summary = { sent_at: now, text };
+}
+
+export type CreateResult =
+  | { ok: false; issues: ValidationIssue[]; notified: EmailRecord[] }
+  | { ok: true; campaign: Campaign };
+
+export async function createCampaign(buf: ArrayBuffer | Buffer, fileName: string, opts: { now?: string; timing?: Partial<typeof DEFAULT_TIMING> } = {}): Promise<CreateResult> {
+  const now = opts.now ?? new Date().toISOString();
+  const roster = await parseRoster(buf);
+  if (!roster.ok) {
+    const body =
+      `Your creator roster "${fileName}" could not be processed, so no emails were sent to any creator.\n\nPlease fix the following and upload it again:\n` +
+      roster.issues.map((i) => `  - ${i.message}`).join("\n");
+    const notified: EmailRecord[] = [];
+    for (const m of roster.managerEmails) notified.push(await send(null, { kind: "file_error", audience: "manager", subject: "Creator outreach: roster rejected, nothing sent", body }, m, null, now));
+    return { ok: false, issues: roster.issues, notified };
+  }
+  const byId = new Map(roster.creators.map((x) => [x.creator_id, x]));
+  const c: Campaign = {
+    id: `cmp_${now.replace(/\D/g, "").slice(0, 14)}_${randomUUID().slice(0, 6)}`,
+    created_at: now,
+    file_name: fileName,
+    timing: { ...DEFAULT_TIMING, ...opts.timing },
+    invites: roster.invitations.map((inv) => {
+      const creator = byId.get(inv.creator_id)!;
+      return { invite: inv, creator, state: newState(creator.standard_fee, now) };
+    }),
+    emails: [],
+    summary: null,
+  };
+  for (const r of c.invites) {
+    // Opt-outs carry across campaigns for real addresses. Reserved test addresses
+    // (example.com, .test) are exempt so repeated test uploads start clean.
+    if (!/@(example\.(com|org|net)|[^@]*\.(test|invalid|example))$/i.test(r.creator.email) && (await store.isDnc(r.creator.email))) {
+      r.state.status = "DECLINED";
+      r.state.closed_at = now;
+      r.state.reason = "Creator previously asked not to be emailed; not contacted";
+      continue;
+    }
+    await sendAll(c, r, [offerDraft(r)], now);
+  }
+  await maybeSummary(c, now);
+  await store.insertCampaign(c);
+  return { ok: true, campaign: c };
+}
+
+export type ReplyInput = { invite_id: string; text: string; from?: string; campaign_id?: string; now?: string; inbound_id?: string };
+export type ReplyResult = { ok: boolean; status: number; message: string; campaign_id?: string; invite_id?: string; invite_status?: string; note?: string; reading?: unknown; sent?: EmailRecord[] };
+
+export async function handleReply(input: ReplyInput): Promise<ReplyResult> {
+  const now = input.now ?? new Date().toISOString();
+  const inviteId = String(input.invite_id || "").trim();
+  const text = String(input.text ?? "");
+  if (!inviteId) return { ok: false, status: 400, message: "invite_id is required" };
+  if (!text.trim()) return { ok: false, status: 400, message: "text (the creator's reply) is required" };
+  const from = input.from?.trim().toLowerCase().replace(/^.*<([^>]+)>.*$/, "$1");
+  const campaignId = input.campaign_id || (await store.findCampaignForInvite(inviteId, from)) || (await store.findCampaignForInvite(inviteId));
+  if (!campaignId) return { ok: false, status: 404, message: `No campaign has invite ${inviteId}` };
+  const snap = await store.getCampaign(campaignId);
+  if (!snap) return { ok: false, status: 404, message: `Campaign ${campaignId} not found` };
+  const rec0 = snap.invites.find((r) => r.invite.invite_id.toLowerCase() === inviteId.toLowerCase());
+  if (!rec0) return { ok: false, status: 404, message: `Invite ${inviteId} is not in campaign ${campaignId}` };
+  if (from && from !== rec0.creator.email) {
+    return { ok: false, status: 403, message: `Reply ignored: ${from} is not the creator on ${inviteId}`, campaign_id: campaignId, invite_id: rec0.invite.invite_id, invite_status: rec0.state.status };
+  }
+  const lastOut = [...snap.emails].reverse().find((e) => e.invite_id === rec0.invite.invite_id && e.direction === "out" && e.kind !== "escalation");
+  const reading = rec0.state.status === "PENDING"
+    ? await readReply(text, { offeredFee: rec0.state.offered_fee, deliverables: rec0.invite.deliverables, campaign: rec0.invite.campaign, lastMessageFromBrand: lastOut?.body ?? "" })
+    : null;
+
+  const upd = await store.updateCampaign(campaignId, async (c) => {
+    const r = c.invites.find((x) => x.invite.invite_id === rec0.invite.invite_id)!;
+    c.emails.push({ id: randomUUID(), at: now, direction: "in", kind: "reply", invite_id: r.invite.invite_id, to: FROM(), from: r.creator.email, subject: `[${r.invite.invite_id}] reply`, body: text, delivery: "received", reading: reading ?? undefined });
+    if (r.state.status !== "PENDING" || !reading) return { note: `Ignored: ${r.invite.invite_id} is already ${r.state.status}`, sent: [] as EmailRecord[], status: r.state.status };
+    const before = c.emails.length;
+    const out = applyReply(r, reading, text, now);
+    if (r.state.opted_out && !/@(example\.(com|org|net)|[^@]*\.(test|invalid|example))$/i.test(r.creator.email)) await store.addDnc(r.creator.email);
+    await sendAll(c, r, out.drafts, now);
+    await maybeSummary(c, now);
+    return { note: out.note, sent: c.emails.slice(before), status: r.state.status };
+  });
+  if (!upd) return { ok: false, status: 404, message: "Campaign disappeared" };
+  return { ok: true, status: 200, message: upd.result.note, campaign_id: campaignId, invite_id: rec0.invite.invite_id, invite_status: upd.result.status, note: upd.result.note, reading, sent: upd.result.sent };
+}
+
+/** Runs reminders, no-response marking, the deadline and the summary for open campaigns. */
+export async function tick(opts: { campaign_id?: string; now?: string } = {}): Promise<{ campaign_id: string; changes: string[]; summary_sent: boolean }[]> {
+  const now = opts.now ?? new Date().toISOString();
+  const ids = opts.campaign_id ? [opts.campaign_id] : await store.openCampaignIds();
+  const results = [];
+  for (const id of ids) {
+    const upd = await store.updateCampaign(id, async (c) => {
+      const changes: string[] = [];
+      if (c.summary) return { changes, summary_sent: false };
+      for (const r of c.invites) {
+        const out = applyTick(c, r, now);
+        if (out.note) changes.push(`${r.invite.invite_id}: ${out.note}`);
+        await sendAll(c, r, out.drafts, now);
+      }
+      const had = !!c.summary;
+      await maybeSummary(c, now);
+      return { changes, summary_sent: !had && !!c.summary };
+    });
+    if (upd) results.push({ campaign_id: id, ...upd.result });
+  }
+  return results;
+}
+
+/** Public view of a campaign for the API and UI. */
+export function view(c: Campaign) {
+  const confirmed = c.invites.filter((r) => r.state.status === "CONFIRMED");
+  const aboveMax = confirmed.filter((r) => (r.state.final_fee ?? 0) > r.creator.max_fee).length;
+  const first = Date.parse(c.created_at);
+  return {
+    campaign_id: c.id,
+    created_at: c.created_at,
+    file_name: c.file_name,
+    timing: c.timing,
+    all_closed: allClosed(c),
+    summary_lines: summaryLines(c.invites),
+    summary_sent_at: c.summary?.sent_at ?? null,
+    metrics: {
+      invites: c.invites.length,
+      confirmed: confirmed.length,
+      declined: c.invites.filter((r) => r.state.status === "DECLINED").length,
+      no_response: c.invites.filter((r) => r.state.status === "NO_RESPONSE").length,
+      escalated: c.invites.filter((r) => r.state.status === "ESCALATED").length,
+      pending: c.invites.filter((r) => r.state.status === "PENDING").length,
+      deals_above_max: aboveMax,
+      spend_confirmed: confirmed.reduce((s, r) => s + (r.state.final_fee ?? 0), 0),
+      minutes_to_summary: c.summary ? Math.round((Date.parse(c.summary.sent_at) - first) / 60000) : null,
+    },
+    invites: c.invites.map((r) => ({
+      invite_id: r.invite.invite_id,
+      creator_id: r.creator.creator_id,
+      creator_name: r.creator.name,
+      creator_email: r.creator.email,
+      campaign: r.invite.campaign,
+      deliverables: r.invite.deliverables,
+      post_deadline: r.invite.post_deadline,
+      manager_email: r.invite.manager_email,
+      standard_fee: r.creator.standard_fee,
+      max_fee: r.creator.max_fee,
+      status: r.state.status,
+      fee: r.state.final_fee,
+      offered_fee: r.state.offered_fee,
+      stage: r.state.stage,
+      reason: r.state.reason,
+      counter_used: r.state.counter_used,
+      clarify_used: r.state.clarify_used,
+      reminder_sent: r.state.reminder_sent,
+    })),
+    emails: c.emails,
+  };
+}

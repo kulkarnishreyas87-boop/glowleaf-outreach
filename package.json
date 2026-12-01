@@ -1,0 +1,30 @@
+{
+  "name": "glowleaf-outreach",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Glowleaf creator outreach: upload a roster, the system offers, negotiates within approved limits, escalates and reports back once.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test": "tsx --test src/lib/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "fixtures": "tsx scripts/make-fixtures.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^2.31.0",
+    "exceljs": "^4.4.0",
+    "next": "16.3.6",
+    "pg": "^8.23.1",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "tsx": "^4.23.15",
+    "typescript": "^5"
+  }
+}
