@@ -68,6 +68,8 @@ export async function readByGemini(text: string, ctx: GeminiContext): Promise<Re
       config: {
         systemInstruction: SYSTEM,
         temperature: 0,
+        // Extraction needs no long reasoning; thinking off keeps replies fast.
+        thinkingConfig: { thinkingBudget: 0 },
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,
@@ -83,8 +85,8 @@ export async function readByGemini(text: string, ctx: GeminiContext): Promise<Re
         },
       },
     });
-    const res = await Promise.race([call, new Promise<null>((r) => setTimeout(() => r(null), 12000))]);
-    if (!res) { lastAiError = "timeout after 12s"; return null; }
+    const res = await Promise.race([call, new Promise<null>((r) => setTimeout(() => r(null), 20000))]);
+    if (!res) { lastAiError = "timeout after 20s"; return null; }
     const j = JSON.parse((res as { text?: string }).text || "{}");
     const intents = ["accept", "counter", "decline", "opt_out", "unclear"];
     if (!intents.includes(j.intent)) return null;

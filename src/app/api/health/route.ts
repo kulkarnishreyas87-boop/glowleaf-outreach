@@ -12,6 +12,7 @@ export async function GET(req: Request) {
     storage: usingDb() ? "postgres" : "memory",
     reader: process.env.GEMINI_API_KEY && process.env.AI_DISABLED !== "1" ? "gemini + rules fallback" : "rules",
     email: process.env.RESEND_API_KEY ? "resend" : "logged only",
+    last_ai_error: lastAiError,
   };
   if (new URL(req.url).searchParams.get("ai") === "1") {
     const r = await readByGemini("Yes, I'll do it for 12k", { offeredFee: 10000, deliverables: "1 Reel", campaign: "Test", lastMessageFromBrand: "" });
