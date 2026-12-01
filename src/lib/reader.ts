@@ -84,7 +84,7 @@ export async function readByGemini(text: string, ctx: GeminiContext): Promise<Re
       },
     });
     const res = await Promise.race([call, new Promise<null>((r) => setTimeout(() => r(null), 12000))]);
-    if (!res) return null;
+    if (!res) { lastAiError = "timeout after 12s"; return null; }
     const j = JSON.parse((res as { text?: string }).text || "{}");
     const intents = ["accept", "counter", "decline", "opt_out", "unclear"];
     if (!intents.includes(j.intent)) return null;
@@ -98,10 +98,15 @@ export async function readByGemini(text: string, ctx: GeminiContext): Promise<Re
       other_terms: typeof j.other_terms === "string" && j.other_terms.trim() ? j.other_terms.trim().slice(0, 200) : null,
       source: "gemini",
     };
-  } catch {
+  } catch (e) {
+    lastAiError = String((e as Error)?.message ?? e).replace(/key=[^&\s]+/gi, "key=***").slice(0, 300);
+    console.error("gemini reader failed:", lastAiError);
     return null;
   }
 }
+
+/** Last Gemini failure (no secrets), for /api/health. */
+export let lastAiError: string | null = null;
 
 /**
  * Gemini first, keyword rules as the fallback. Safety signals the rules can see for certain
