@@ -81,6 +81,10 @@ export function parseFeeCell(v: unknown): number | null {
   return parseFloat(s);
 }
 
+/** ₹1,50,000 style grouping, done by hand so it doesn't depend on the runtime's locale data. */
 export function formatINR(n: number): string {
-  return "₹" + Math.round(n).toLocaleString("en-IN");
+  const s = String(Math.abs(Math.round(n)));
+  const last3 = s.slice(-3);
+  const rest = s.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",");
+  return (n < 0 ? "-₹" : "₹") + (rest ? rest + "," + last3 : last3);
 }

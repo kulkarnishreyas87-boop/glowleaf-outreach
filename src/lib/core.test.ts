@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 process.env.DB_DISABLED = "1";
 process.env.AI_DISABLED = "1";
 
-import { parseFee } from "./money";
+import { parseFee, formatINR } from "./money";
 import { readByRules } from "./reader";
 import { parseRoster } from "./roster";
 import { makeRoster, sampleCreators, sampleInvites, MGR } from "./testkit";
@@ -41,6 +41,13 @@ test("fee formats", () => {
   assert.equal(parseFee("I have 200k followers, I want 20k"), 20000);
   assert.equal(parseFee("1 reel and 2 stories is fine"), null);
   assert.equal(parseFee("yes!"), null);
+});
+
+test("rupee formatting", () => {
+  assert.equal(formatINR(10000), "₹10,000");
+  assert.equal(formatINR(150000), "₹1,50,000");
+  assert.equal(formatINR(999), "₹999");
+  assert.equal(formatINR(12345678), "₹1,23,45,678");
 });
 
 test("rules reader", () => {
