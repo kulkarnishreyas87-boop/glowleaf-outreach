@@ -6,6 +6,7 @@ type Invite = {
   invite_id: string; creator_name: string; creator_email: string; campaign: string; deliverables: string;
   post_deadline: string; manager_email: string; standard_fee: number; max_fee: number; status: string;
   fee: number | null; offered_fee: number; reason: string; counter_used: boolean; clarify_used: boolean; reminder_sent: boolean;
+  approval: { proposal: string; created_at: string; email_preview: string | null } | null;
 };
 type Email = { id: string; at: string; direction: "in" | "out"; kind: string; invite_id: string | null; to: string; from: string; subject: string; body: string; delivery: string; reading?: { intent: string; fee: number | null; source: string } };
 type View = {
@@ -15,7 +16,11 @@ type View = {
 };
 type Fail = { ok: false; error: string; errors?: string[]; manager_notified?: { to: string; subject: string; delivery: string }[] };
 
-const inr = (n: number | null | undefined) => (n === null || n === undefined ? "-" : "₹" + Math.round(n).toLocaleString("en-IN"));
+const inr = (n: number | null | undefined) => {
+  if (n === null || n === undefined) return "-";
+  const s = String(Math.round(n)), l = s.slice(-3), r = s.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",");
+  return "₹" + (r ? r + "," + l : l);
+};
 
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
@@ -79,6 +84,16 @@ export default function Home() {
     const j = await r.json();
     setNote(`${inviteId}: ${j.note ?? j.message ?? j.error}`);
     setReplyText(""); setReplyFor(null);
+    await load(view.campaign_id);
+    setBusy(false);
+  }
+
+  async function decide(inviteId: string, decision: "approve" | "reject") {
+    if (!view) return;
+    setBusy(true);
+    const r = await fetch("/api/approve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ campaign_id: view.campaign_id, invite_id: inviteId, decision }) });
+    const j = await r.json();
+    setNote(`${inviteId}: ${j.message ?? j.error}`);
     await load(view.campaign_id);
     setBusy(false);
   }
@@ -149,11 +164,31 @@ export default function Home() {
               <div className="metric"><b>{m.escalated}</b><span>escalated to you</span></div>
               <div className="metric"><b>{m.no_response}</b><span>no response</span></div>
               <div className="metric"><b>{m.pending}</b><span>still open</span></div>
+              <div className="metric"><b>{m.awaiting_approval ?? 0}</b><span>waiting for your approval</span></div>
               <div className="metric"><b>{m.deals_above_max}</b><span>deals above approved max</span></div>
               <div className="metric"><b>{inr(m.spend_confirmed as number)}</b><span>confirmed spend</span></div>
               <div className="metric"><b>{m.minutes_to_summary ?? "-"}</b><span>minutes to summary</span></div>
             </div>
           </section>
+
+          {view.invites.some((r) => r.approval) && (
+            <section className="card" style={{ borderColor: "var(--warn)", borderWidth: 2 }}>
+              <h2>Waiting for your approval</h2>
+              <p className="small muted" style={{ marginTop: 0 }}>These creators are negotiating hard. Nothing goes to them until you approve. Rejecting hands the creator to you (ESCALATED).</p>
+              {view.invites.filter((r) => r.approval).map((r) => (
+                <div key={r.invite_id} className="mail" style={{ borderLeft: "4px solid var(--warn)" }}>
+                  <div className="row" style={{ justifyContent: "space-between" }}>
+                    <span><code>{r.invite_id}</code> · {r.creator_name} · <b>{r.approval!.proposal}</b></span>
+                    <span className="row">
+                      <button disabled={busy} onClick={() => decide(r.invite_id, "approve")}>Approve and send</button>
+                      <button className="ghost" disabled={busy} onClick={() => decide(r.invite_id, "reject")}>Reject, I'll handle it</button>
+                    </span>
+                  </div>
+                  {r.approval!.email_preview && <details><summary className="small">Email that will be sent</summary><pre>{r.approval!.email_preview}</pre></details>}
+                </div>
+              ))}
+            </section>
+          )}
 
           <section className="card">
             <div className="row" style={{ justifyContent: "space-between" }}>
@@ -174,7 +209,7 @@ export default function Home() {
                     <tr key={r.invite_id}>
                       <td><code>{r.invite_id}</code></td>
                       <td>{r.creator_name}<div className="small muted">{r.creator_email}</div></td>
-                      <td><span className={`chip ${r.status}`}>{r.status}</span></td>
+                      <td><span className={`chip ${r.status}`}>{r.approval ? "AWAITING APPROVAL" : r.status}</span></td>
                       <td>{inr(r.fee)}</td>
                       <td className="small">{inr(r.offered_fee)} / {inr(r.standard_fee)} / {inr(r.max_fee)}</td>
                       <td className="small">{r.reason}

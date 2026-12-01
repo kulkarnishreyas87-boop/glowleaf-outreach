@@ -299,9 +299,16 @@ export function applyTick(c: Campaign, r: InviteRecord, now: string): Outcome {
   const t = Date.parse(now);
   const min = (iso: string) => (t - Date.parse(iso)) / 60000;
   if (min(c.created_at) >= c.timing.deadline_min) {
+    if (s.pending_approval) {
+      s.pending_approval = null;
+      close(s, "ESCALATED", now, "Deadline reached while a move was waiting for manager approval");
+      return { drafts: [], note: "Deadline reached with an approval pending; marked ESCALATED" };
+    }
     close(s, "NO_RESPONSE", now, "No reply by the 2-hour deadline");
     return { drafts: [], note: "Deadline reached; marked NO_RESPONSE" };
   }
+  // The creator is waiting on us, not the other way round.
+  if (s.pending_approval) return { drafts: [], note: "" };
   if (!s.reminder_sent && min(s.waiting_since) >= c.timing.reminder_after_min) {
     s.reminder_sent = true;
     s.reminder_at = now;

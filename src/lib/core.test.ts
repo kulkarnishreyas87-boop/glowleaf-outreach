@@ -8,7 +8,7 @@ import { parseFee, formatINR } from "./money";
 import { readByRules } from "./reader";
 import { parseRoster } from "./roster";
 import { makeRoster, sampleCreators, sampleInvites, MGR } from "./testkit";
-import { createCampaign, handleReply, tick, view } from "./service";
+import { createCampaign, handleReply, tick, view, decideApproval } from "./service";
 import { setMailer } from "./mailer";
 import { resetMemoryStore, getCampaign } from "./store";
 
@@ -279,60 +279,136 @@ test("opted-out creator (real address) is not emailed in a later campaign", asyn
 });
 
 // ---------- firm negotiation (default style) ----------
+/** Firm mode reply that auto-approves any held move, so the ladder can be tested end to end. */
+async function freply(inv: string, text: string, min = 1) {
+  const r = await reply(inv, text, min);
+  if (/^Held for manager approval/.test(r.message)) {
+    const a = await decideApproval({ campaign_id: r.campaign_id!, invite_id: inv, decision: "approve", now: at(min + 0.5) });
+    return { ...r, sent: a.sent };
+  }
+  return r;
+}
 test("firm: yes to the quoted price confirms at the quoted price", async () => {
   const id = await start(2, undefined, "firm");
-  await reply("INV-001", "Yes, count me in!");
-  await reply("INV-002", "Ok, 10k works for me");
+  await freply("INV-001", "Yes, count me in!");
+  await freply("INV-002", "Ok, 10k works for me");
   assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 10000");
   assert.equal(await line(id, "INV-002"), "INV-002 | CONFIRMED | 10000");
 });
 
 test("firm: first push is held at the quoted fee; yes then confirms it", async () => {
   const id = await start(1, undefined, "firm");
-  const a = await reply("INV-001", "Can you do 13k?");
+  const a = await freply("INV-001", "Can you do 13k?");
   assert.match(a.sent![0].body, /₹10,000 is our fee/);
   assert.doesNotMatch(a.sent![0].body, /₹13,000|₹12,000|₹14,000/);
-  await reply("INV-001", "Okay fine, yes", 2);
+  await freply("INV-001", "Okay fine, yes", 2);
   assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 10000");
 });
 
 test("firm: hold -> increment -> final offer at max -> polite no", async () => {
   const id = await start(1, undefined, "firm");
-  const p1 = await reply("INV-001", "I charge 25k");
+  const p1 = await freply("INV-001", "I charge 25k");
   assert.match(p1.sent![0].body, /₹10,000 is our fee/);
-  const p2 = await reply("INV-001", "No, I really need 25k for this", 2);
+  const p2 = await freply("INV-001", "No, I really need 25k for this", 2);
   assert.match(p2.sent![0].body, /₹12,000/);
   assert.match(p2.sent![0].body, /one-time adjustment/);
-  const p3 = await reply("INV-001", "Still not enough, I need 20k", 3);
+  const p3 = await freply("INV-001", "Still not enough, I need 20k", 3);
   assert.match(p3.sent![0].body, /₹14,000/);
   assert.match(p3.sent![0].body, /final offer/);
-  await reply("INV-001", "I can't do it below 18k", 4);
+  await freply("INV-001", "I can't do it below 18k", 4);
   assert.equal(await line(id, "INV-001"), "INV-001 | DECLINED | -");
 });
 
 test("firm: accepting the increment confirms the increment", async () => {
   const id = await start(1, undefined, "firm");
-  await reply("INV-001", "Can you do better on the fee?");
-  await reply("INV-001", "That's too low, please increase it", 2);
-  await reply("INV-001", "Okay, deal", 3);
+  await freply("INV-001", "Can you do better on the fee?");
+  await freply("INV-001", "That's too low, please increase it", 2);
+  await freply("INV-001", "Okay, deal", 3);
   assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 12000");
 });
 
 test("firm: a modest ask below the increment is met on the second push", async () => {
   const id = await start(1, undefined, "firm");
-  await reply("INV-001", "Could you do 11k?");
-  const p2 = await reply("INV-001", "11k is really my minimum", 2);
+  await freply("INV-001", "Could you do 11k?");
+  const p2 = await freply("INV-001", "11k is really my minimum", 2);
   assert.match(p2.sent![0].body, /₹11,000/);
-  await reply("INV-001", "Yes", 3);
+  await freply("INV-001", "Yes", 3);
   assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 11000");
 });
 
 test("firm: never above max, and the max is offered at most once", async () => {
   const id = await start(1, undefined, "firm");
-  for (const [i, t] of ["50k please", "50k is final", "need 50k", "50k or nothing", "yes at 50k"].entries()) await reply("INV-001", t, i + 1);
+  for (const [i, t] of ["50k please", "50k is final", "need 50k", "50k or nothing", "yes at 50k"].entries()) await freply("INV-001", t, i + 1);
   const c = (await getCampaign(id))!;
   const sentFees = c.emails.filter((e) => e.direction === "out").flatMap((e) => (e.body.match(/₹[\d,]+/g) ?? []).map((x) => Number(x.replace(/\D/g, ""))));
   assert.ok(sentFees.every((f) => f <= 14000));
-  assert.equal(c.emails.filter((e) => /That is our final offer/.test(e.body)).length, 1);
+  assert.equal(c.emails.filter((e) => e.kind !== "approval_request" && /That is our final offer/.test(e.body)).length, 1);
   assert.equal(await line(id, "INV-001"), "INV-001 | DECLINED | -");
+});
+
+// ---------- firm mode: manager approval for tough moves ----------
+
+
+test("approval: increment is held until the manager approves, then sent", async () => {
+  const id = await start(1, undefined, "firm");
+  await reply("INV-001", "I charge 25k");                                   // hold goes straight out
+  const n = outbox.filter((m) => m.to === "c1@creators.test").length;
+  const p2 = await reply("INV-001", "No, I really need 25k", 2);           // increment -> held
+  assert.match(p2.message, /Held for manager approval: Raise the offer to ₹12,000/);
+  assert.equal(outbox.filter((m) => m.to === "c1@creators.test").length, n, "nothing to the creator yet");
+  const req = outbox.find((m) => m.subject === "APPROVAL NEEDED [INV-001]")!;
+  assert.ok(req && req.to === MGR);
+  assert.doesNotMatch(req.text, /approved max|standard fee/i);
+  // No reminder while the creator is waiting on us.
+  await tick({ now: at(45) });
+  assert.equal(outbox.filter((m) => m.to === "c1@creators.test").length, n);
+  const ok = await decideApproval({ campaign_id: id, invite_id: "INV-001", decision: "approve", now: at(46) });
+  assert.ok(ok.ok);
+  const last = outbox.filter((m) => m.to === "c1@creators.test").at(-1)!;
+  assert.match(last.text, /₹12,000/);
+  await reply("INV-001", "Okay, deal", 47);
+  assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 12000");
+});
+
+test("approval: reject hands the creator to the manager (ESCALATED)", async () => {
+  const id = await start(1, undefined, "firm");
+  await reply("INV-001", "I charge 25k");
+  await reply("INV-001", "Need 25k", 2);
+  const n = outbox.filter((m) => m.to === "c1@creators.test").length;
+  const r = await decideApproval({ campaign_id: id, invite_id: "INV-001", decision: "reject", now: at(3) });
+  assert.ok(r.ok);
+  assert.equal(outbox.filter((m) => m.to === "c1@creators.test").length, n);
+  assert.equal(await line(id, "INV-001"), "INV-001 | ESCALATED | -");
+});
+
+test("approval: final offer and polite no also need approval; quoted-fee yes does not", async () => {
+  const id = await start(2, undefined, "firm");
+  await reply("INV-002", "Yes, count me in");
+  assert.equal(await line(id, "INV-002"), "INV-002 | CONFIRMED | 10000");
+  await reply("INV-001", "25k please");
+  await reply("INV-001", "25k", 2);
+  await decideApproval({ campaign_id: id, invite_id: "INV-001", decision: "approve", now: at(3) });
+  const p3 = await reply("INV-001", "Still need 20k", 4);
+  assert.match(p3.message, /Send the final offer of ₹14,000/);
+  await decideApproval({ campaign_id: id, invite_id: "INV-001", decision: "approve", now: at(5) });
+  const p4 = await reply("INV-001", "I need 18k minimum", 6);
+  assert.match(p4.message, /Politely decline/);
+  await decideApproval({ campaign_id: id, invite_id: "INV-001", decision: "approve", now: at(7) });
+  assert.equal(await line(id, "INV-001"), "INV-001 | DECLINED | -");
+  const c = (await getCampaign(id))!;
+  assert.ok(c.summary, "summary sent once everything is closed");
+});
+
+test("approval: pending at the deadline becomes ESCALATED; bad decisions are rejected", async () => {
+  const id = await start(1, undefined, "firm");
+  await reply("INV-001", "25k");
+  await reply("INV-001", "25k", 2);
+  const bad = await decideApproval({ campaign_id: id, invite_id: "INV-001", decision: "maybe" });
+  assert.equal(bad.status, 400);
+  const none = await decideApproval({ campaign_id: id, invite_id: "INV-404", decision: "approve" });
+  assert.equal(none.status, 404);
+  await tick({ now: at(121) });
+  assert.equal(await line(id, "INV-001"), "INV-001 | ESCALATED | -");
+  const again = await decideApproval({ campaign_id: id, invite_id: "INV-001", decision: "approve" });
+  assert.equal(again.status, 409);
 });

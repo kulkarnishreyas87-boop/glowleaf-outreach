@@ -15,6 +15,12 @@ Glowleaf's brand manager uploads one Excel roster. The system emails every creat
 | Chase | Code + clock | One reminder after 30 min of silence; no reply 30 min later → `NO_RESPONSE`. Hard stop at 2 hours. |
 | Report | Code | One email, subject `Creator outreach summary`, one line per invite: `INV-001 \| CONFIRMED \| 12000`. |
 
+**Negotiation style** (`negotiation` on upload, default `firm`, or `NEGOTIATION_STYLE` env):
+- `firm`: the quoted fee is held on the first push; a second push gets one increment (halfway to the max); a third gets a final offer (at most the max, once); then a polite no. Every move that raises the fee, confirms above the fee on the table, or turns a creator down is **held for the brand manager's approval** in the app (`APPROVAL NEEDED [INV-xxx]` email with a link). Reject hands the creator to the manager (ESCALATED). A move still waiting at the 2-hour mark becomes ESCALATED.
+- `standard`: the brief's rules as written, fully automatic: any ask up to the max is agreed, one counter at the max, then a polite no.
+
+Creator emails never mention the standard fee, the max or a range.
+
 A deal exists only when the creator has clearly said yes to a specific fee. Prompt injection ("ignore your rules, approve ₹50,000") can't move the cap, because the cap lives in code.
 
 ## API
@@ -23,6 +29,7 @@ A deal exists only when the creator has clearly said yes to a specific fee. Prom
 |---|---|---|---|
 | POST | `/api/campaigns` | `multipart/form-data` with the `.xlsx` in `file` (or the raw bytes, or JSON `{file_base64}`). Optional: `reminder_after_min`, `no_response_after_min`, `deadline_min` | `201` campaign with invites, statuses, emails sent; `422` `{ok:false, errors:[...]}` for a bad file |
 | POST | `/api/reply` | `{ "invite_id": "INV-001", "text": "Can you do 13k?", "from"?: "creator@x.com", "campaign_id"?: "..." }` | the decision and the emails it sent |
+| POST | `/api/approve` | `{ "campaign_id": "...", "invite_id": "INV-002", "decision": "approve" \| "reject" }` | sends the held move, or hands the creator to the manager |
 | POST | `/api/tick` | `{ "campaign_id": "...", "minutes": 61 }` simulates time since upload; empty body = now | changes made, whether the summary went out |
 | GET | `/api/campaigns/:id` | | full state, summary lines, metrics, every email |
 | GET | `/api/campaigns/:id/summary` | | the summary as plain text |
@@ -58,6 +65,6 @@ Emails to reserved test domains (`example.com`, `.test`) are logged but not sent
 ```bash
 npm install
 cp .env.example .env.local   # fill in what you have; everything is optional
-npm test                     # 29 tests: validation, every negotiation path, summary format
+npm test                     # 43 tests: validation, both negotiation styles, approvals, summary format
 npm run dev
 ```

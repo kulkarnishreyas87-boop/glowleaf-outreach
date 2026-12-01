@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { Campaign, EmailRecord, InviteRecord, ValidationIssue } from "./types";
+import type { Campaign, EmailRecord, InviteRecord, InviteState, ValidationIssue } from "./types";
 import { parseRoster } from "./roster";
 import { allClosed, applyReply, applyTick, newState, offerDraft, summaryLines, type Draft } from "./engine";
 import { readReply } from "./reader";
 import { getMailer } from "./mailer";
+import { formatINR } from "./money";
 import * as store from "./store";
 
 export const DEFAULT_TIMING = { reminder_after_min: 30, no_response_after_min: 30, deadline_min: 120 };
@@ -110,14 +111,88 @@ export async function handleReply(input: ReplyInput): Promise<ReplyResult> {
     c.emails.push({ id: randomUUID(), at: now, direction: "in", kind: "reply", invite_id: r.invite.invite_id, to: FROM(), from: r.creator.email, subject: `[${r.invite.invite_id}] reply`, body: text, delivery: "received", reading: reading ?? undefined });
     if (r.state.status !== "PENDING" || !reading) return { note: `Ignored: ${r.invite.invite_id} is already ${r.state.status}`, sent: [] as EmailRecord[], status: r.state.status };
     const before = c.emails.length;
+    // A new reply supersedes any move still waiting for approval.
+    r.state.pending_approval = null;
+    const prev: InviteState = structuredClone(r.state);
     const out = applyReply(r, reading, text, now, c.style ?? "standard");
     if (r.state.opted_out && !/@(example\.(com|org|net)|[^@]*\.(test|invalid|example))$/i.test(r.creator.email)) await store.addDnc(r.creator.email);
+    const tough = c.style === "firm" ? toughMove(prev, r, out.drafts) : null;
+    if (tough) {
+      // Hold the move: keep the previous state, park the drafted emails, ask the manager.
+      const next = structuredClone(r.state);
+      r.state = prev;
+      r.state.pending_approval = { id: randomUUID(), created_at: now, proposal: tough, next_state: next, drafts: out.drafts, note: out.note };
+      r.state.reason = `Waiting for your approval: ${tough}`;
+      await send(c, approvalRequestDraft(c, r, tough, text, out.drafts), r.invite.manager_email, r.invite.invite_id, now);
+      return { note: `Held for manager approval: ${tough}`, sent: c.emails.slice(before), status: "PENDING (awaiting approval)" };
+    }
     await sendAll(c, r, out.drafts, now);
     await maybeSummary(c, now);
     return { note: out.note, sent: c.emails.slice(before), status: r.state.status };
   });
   if (!upd) return { ok: false, status: 404, message: "Campaign disappeared" };
   return { ok: true, status: 200, message: upd.result.note, campaign_id: campaignId, invite_id: rec0.invite.invite_id, invite_status: upd.result.status, note: upd.result.note, reading, sent: upd.result.sent };
+}
+
+/**
+ * Firm mode: which moves need the brand manager's approval before anything is sent.
+ * Anything that raises the fee, confirms above the quoted fee, or turns a creator down
+ * after negotiating. Holding firm, quoted-fee confirmations and clarifications go straight out.
+ */
+function toughMove(prev: InviteState, r: InviteRecord, drafts: Draft[]): string | null {
+  const s = r.state;
+  const fmt = formatINR;
+  // A yes to a fee already on the table (quoted, or approved earlier) needs no second approval.
+  if (s.status === "CONFIRMED" && (s.final_fee ?? 0) > prev.offered_fee) return `Confirm the deal at ${fmt(s.final_fee!)} (on the table: ${fmt(prev.offered_fee)})`;
+  if (s.status === "PENDING" && s.offered_fee > prev.offered_fee) return s.counter_used && !prev.counter_used ? `Send the final offer of ${fmt(s.offered_fee)}` : `Raise the offer to ${fmt(s.offered_fee)}`;
+  if (s.status === "DECLINED" && drafts.some((d) => d.kind === "decline")) return "Politely decline (creator is still pushing after the final offer)";
+  return null;
+}
+
+function appUrl(c: Campaign): string {
+  const base = process.env.PUBLIC_BASE_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "");
+  return base ? `${base}/?c=${c.id}` : `/?c=${c.id}`;
+}
+
+function approvalRequestDraft(c: Campaign, r: InviteRecord, proposal: string, replyText: string, drafts: Draft[]): Draft {
+  const creatorDraft = drafts.find((d) => d.audience === "creator");
+  return {
+    kind: "approval_request",
+    audience: "manager",
+    subject: `APPROVAL NEEDED [${r.invite.invite_id}]`,
+    body:
+      `${r.creator.name} is negotiating hard on ${r.invite.campaign}. Nothing has been sent to them yet.\n\n` +
+      `Proposed next step: ${proposal}\n\nTheir latest message:\n"""\n${replyText.trim().slice(0, 1500)}\n"""\n\n` +
+      (creatorDraft ? `Email that will go to them if you approve:\n---\n${creatorDraft.body}\n---\n\n` : "") +
+      `Approve or reject it here: ${appUrl(c)}\nIf you reject, the system steps back and you handle ${r.invite.invite_id} yourself.`,
+  };
+}
+
+/** The brand manager approves or rejects a held move. */
+export async function decideApproval(input: { campaign_id: string; invite_id: string; decision: string; now?: string }): Promise<{ ok: boolean; status: number; message: string; invite_status?: string; sent?: EmailRecord[] }> {
+  const now = input.now ?? new Date().toISOString();
+  const decision = String(input.decision || "").toLowerCase();
+  if (!["approve", "reject"].includes(decision)) return { ok: false, status: 400, message: 'decision must be "approve" or "reject"' };
+  if (!input.campaign_id || !input.invite_id) return { ok: false, status: 400, message: "campaign_id and invite_id are required" };
+  const upd = await store.updateCampaign(input.campaign_id, async (c) => {
+    const r = c.invites.find((x) => x.invite.invite_id.toLowerCase() === input.invite_id.toLowerCase());
+    if (!r) return { ok: false, status: 404, message: `Invite ${input.invite_id} not found` };
+    const p = r.state.pending_approval;
+    if (!p) return { ok: false, status: 409, message: `${r.invite.invite_id} has nothing waiting for approval` };
+    const before = c.emails.length;
+    if (decision === "approve") {
+      r.state = { ...p.next_state, pending_approval: null, waiting_since: now };
+      if (r.state.status !== "PENDING") r.state.closed_at = now;
+      r.state.reason = `${r.state.reason} (approved by manager)`;
+      await sendAll(c, r, p.drafts, now);
+    } else {
+      r.state = { ...r.state, pending_approval: null, status: "ESCALATED", closed_at: now, reason: `Manager rejected "${p.proposal}" and is handling this creator directly` };
+    }
+    await maybeSummary(c, now);
+    return { ok: true, status: 200, message: decision === "approve" ? `Approved: ${p.proposal}` : `Rejected: ${p.proposal}; marked ESCALATED`, invite_status: r.state.status, sent: c.emails.slice(before) };
+  });
+  if (!upd) return { ok: false, status: 404, message: `Campaign ${input.campaign_id} not found` };
+  return upd.result;
 }
 
 /** Runs reminders, no-response marking, the deadline and the summary for open campaigns. */
@@ -164,6 +239,7 @@ export function view(c: Campaign) {
       no_response: c.invites.filter((r) => r.state.status === "NO_RESPONSE").length,
       escalated: c.invites.filter((r) => r.state.status === "ESCALATED").length,
       pending: c.invites.filter((r) => r.state.status === "PENDING").length,
+      awaiting_approval: c.invites.filter((r) => r.state.pending_approval).length,
       deals_above_max: aboveMax,
       spend_confirmed: confirmed.reduce((s, r) => s + (r.state.final_fee ?? 0), 0),
       minutes_to_summary: c.summary ? Math.round((Date.parse(c.summary.sent_at) - first) / 60000) : null,
@@ -187,6 +263,9 @@ export function view(c: Campaign) {
       counter_used: r.state.counter_used,
       clarify_used: r.state.clarify_used,
       reminder_sent: r.state.reminder_sent,
+      approval: r.state.pending_approval
+        ? { proposal: r.state.pending_approval.proposal, created_at: r.state.pending_approval.created_at, email_preview: r.state.pending_approval.drafts.find((d) => d.audience === "creator")?.body ?? null }
+        : null,
     })),
     emails: c.emails,
   };

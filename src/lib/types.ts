@@ -37,6 +37,8 @@ export type InviteState = {
   stepped_up?: boolean;
   /** Firm style: how many times the creator has pushed for more. */
   pushes?: number;
+  /** Firm style: a tough move drafted by the engine, held until the brand manager approves it. */
+  pending_approval?: PendingApproval | null;
   clarify_used: boolean;
   reminder_sent: boolean;
   replied: boolean;
@@ -46,6 +48,18 @@ export type InviteState = {
   reminder_at: string | null;
   closed_at: string | null;
   reason: string;
+};
+
+export type PendingApproval = {
+  id: string;
+  created_at: string;
+  /** Plain-English summary for the manager, e.g. "Raise the fee to ₹12,000". */
+  proposal: string;
+  /** The state the invite moves to if approved. */
+  next_state: InviteState;
+  /** Emails that go out if approved. */
+  drafts: { kind: EmailKind; audience: "creator" | "manager"; subject: string; body: string }[];
+  note: string;
 };
 
 export type Intent = "accept" | "counter" | "decline" | "unclear" | "opt_out";
@@ -75,6 +89,7 @@ export type EmailKind =
   | "holding"
   | "escalation"
   | "summary"
+  | "approval_request"
   | "file_error";
 
 export type EmailRecord = {
