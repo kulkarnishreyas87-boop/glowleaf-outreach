@@ -1,4 +1,5 @@
 name: outreach-clock
+# Runs the outreach clock for the live app.
 # Vercel Hobby cron only runs daily, so this calls /api/tick every 5 minutes:
 # one reminder, NO_RESPONSE after the reminder, the 2-hour deadline and the summary email.
 on:
