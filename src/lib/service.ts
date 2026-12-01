@@ -151,7 +151,7 @@ function toughMove(prev: InviteState, r: InviteRecord, drafts: Draft[]): string 
 
 function appUrl(c: Campaign): string {
   const base = process.env.PUBLIC_BASE_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "");
-  return base ? `${base}/?c=${c.id}` : `/?c=${c.id}`;
+  return `${base}/campaigns/${c.id}/approvals`;
 }
 
 function approvalRequestDraft(c: Campaign, r: InviteRecord, proposal: string, replyText: string, drafts: Draft[]): Draft {

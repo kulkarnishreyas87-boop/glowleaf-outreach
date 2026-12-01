@@ -154,3 +154,18 @@ footer.foot { max-width: 1240px; margin: 0 auto; padding: 0 16px 32px; color: va
   .crumbs, .topbar .tpl, .logo small { display: none; }
   .hero { padding: 20px; } .hero h1 { font-size: 22px; }
 }
+
+/* ---------- module navigation ---------- */
+.logo { text-decoration: none !important; }
+.mainnav { display: flex; gap: 4px; margin-left: 6px; }
+.mainnav a { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 10px; font-size: 13.5px; font-weight: 600; color: var(--muted); text-decoration: none !important; }
+.mainnav a:hover { background: var(--surface-2); color: var(--fg); }
+.mainnav a.on { background: var(--brand-soft); color: var(--brand); }
+.subtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.subtabs a { position: relative; padding: 10px 14px; font-weight: 600; font-size: 14px; color: var(--muted); text-decoration: none !important; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+.subtabs a:hover { color: var(--fg); }
+.subtabs a.on { color: var(--brand); border-bottom-color: var(--brand); }
+.subtabs .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); margin-left: 6px; vertical-align: 1px; }
+.crumbs a { color: var(--muted); }
+@media (max-width: 900px) { .mainnav a span + * { display: none; } .mainnav a { padding: 7px 9px; } }
+@media (max-width: 640px) { .mainnav { display: none; } }
