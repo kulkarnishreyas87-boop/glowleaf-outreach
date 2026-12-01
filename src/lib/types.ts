@@ -33,6 +33,8 @@ export type InviteState = {
   offered_fee: number;
   final_fee: number | null;
   counter_used: boolean;
+  /** A vague "more please" got one step-up offer below the max. */
+  stepped_up?: boolean;
   clarify_used: boolean;
   reminder_sent: boolean;
   replied: boolean;

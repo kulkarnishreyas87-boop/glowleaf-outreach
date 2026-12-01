@@ -15,7 +15,7 @@ const YES = /\b(yes|yep|yeah|yup|sure|ok|okay|deal|done|agreed|agree|confirm(ed)
 const NEGATED = /\b(not|isn'?t|doesn'?t|don'?t|won'?t|can'?t|no)\s+(fine|ok|okay|good|great|work|works|possible|enough)\b|\btoo (low|little|less)\b/i;
 const MAYBE = /\b(maybe|perhaps|might|not sure|let me (think|check|see|get back)|will (think|check|get back|let you know)|thinking|depends|possibly|i'?ll see|get back to you)\b/i;
 const QUESTION_FEE = /\b(can you|could you|would you|is it possible|how about|what about|any chance)\b/i;
-const MORE = /\b(more|higher|increase|bump|raise|better (rate|offer|fee))\b/i;
+const MORE = /\b(more|higher|increase|bump|raise|do better|better (rate|offer|fee|price|deal)|too low|bit low|(is|seems|feels) low|low for me|under ?valued)\b/i;
 
 export function readByRules(text: string): Reading {
   const t = text.replace(/\s+/g, " ").trim();

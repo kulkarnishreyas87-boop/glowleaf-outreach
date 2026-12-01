@@ -178,6 +178,39 @@ test("only one counter at max; accepting max confirms max", async () => {
   assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 14000");
 });
 
+test("no creator email ever mentions standard/max/approved or a fee above the max", async () => {
+  await start(3);
+  await reply("INV-001", "I charge 25k");
+  await reply("INV-001", "Still 22k", 2);
+  await reply("INV-002", "Can you do better on the fee?");
+  await reply("INV-002", "Hmm, a bit more please?", 2);
+  await reply("INV-003", "Yes, but I need exclusivity");
+  const toCreators = outbox.filter((m) => m.to.endsWith("@creators.test"));
+  for (const m of toCreators) {
+    assert.doesNotMatch(m.text, /approved|standard|max(imum)?\b|range|budget/i, m.text);
+    for (const amt of m.text.match(/₹[\d,]+/g) ?? []) assert.ok(Number(amt.replace(/\D/g, "")) <= 14000, amt);
+  }
+  const esc = outbox.find((m) => m.subject === "ESCALATION [INV-003]")!;
+  assert.doesNotMatch(esc.text, /approved max|standard ₹/i);
+});
+
+test("vague 'more please' steps up once, then final offer at max, then no", async () => {
+  const id = await start(1);
+  const a = await reply("INV-001", "Can you do better on the fee?");
+  assert.match(a.sent![0].body, /₹12,000/);
+  const b = await reply("INV-001", "Still a bit low, can you increase it?", 2);
+  assert.match(b.sent![0].body, /₹14,000/);
+  assert.match(b.sent![0].body, /final offer/);
+  await reply("INV-001", "I need more than that", 3);
+  assert.equal(await line(id, "INV-001"), "INV-001 | DECLINED | -");
+});
+
+test("quoted thread text is stripped from replies", async () => {
+  const { newestPart } = await import("./http");
+  const t = "Yes, 12k works.\n\nOn Tue, Dec 1, 2026 at 9:52 PM Glowleaf Partnerships\n<partnerships@srota.online> wrote:\n\nOur fee for this is 10000";
+  assert.equal(newestPart(t), "Yes, 12k works.");
+});
+
 test("exactly the max is agreed", async () => {
   const id = await start(1);
   await reply("INV-001", "Yes, I'll do it for 14000");
@@ -219,7 +252,7 @@ test("silent: one reminder then reply yes", async () => {
   const id = await start(1);
   await tick({ now: at(31) });
   await tick({ now: at(40) }); // no second reminder
-  assert.equal(outbox.filter((m) => /reminder/i.test(m.text)).length, 1);
+  assert.equal(outbox.filter((m) => /following up/i.test(m.text)).length, 1);
   await reply("INV-001", "Sorry for the delay, yes!", 45);
   assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 10000");
 });

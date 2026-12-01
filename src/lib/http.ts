@@ -40,10 +40,15 @@ export function str(v: unknown): string | undefined {
 export function newestPart(text: string): string {
   const lines = text.replace(/\r/g, "").split("\n");
   const out: string[] = [];
-  for (const l of lines) {
-    if (/^\s*>/.test(l)) continue;
-    if (/^On .{4,200}wrote:\s*$/i.test(l.trim()) || /^-{2,}\s*Original Message\s*-{2,}/i.test(l.trim()) || /^From:\s.+/i.test(l.trim()) && out.length > 0) break;
-    out.push(l);
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i].trim();
+    if (/^>/.test(l)) continue;
+    // "On <date> <name> wrote:" — Gmail and Outlook often wrap it over 2-3 lines.
+    const head = [l, lines[i + 1]?.trim() ?? "", lines[i + 2]?.trim() ?? ""];
+    const joined2 = head.slice(0, 2).join(" "), joined3 = head.join(" ");
+    if (/^On\s.{4,300}\swrote:$/i.test(l) || (/^On\s/i.test(l) && (/wrote:$/i.test(joined2) || /wrote:$/i.test(joined3)))) break;
+    if (/^-{2,}\s*Original Message\s*-{2,}/i.test(l) || (/^From:\s.+/i.test(l) && out.length > 0)) break;
+    out.push(lines[i]);
   }
   return out.join("\n").trim() || text.trim();
 }

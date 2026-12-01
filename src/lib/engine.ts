@@ -35,14 +35,14 @@ export function briefCovers(deliverables: string, term: "exclusivity" | "usage")
 export function newState(standardFee: number, now: string): InviteState {
   return {
     status: "PENDING", stage: "offered", offered_fee: standardFee, final_fee: null,
-    counter_used: false, clarify_used: false, reminder_sent: false, replied: false, opted_out: false,
+    counter_used: false, stepped_up: false, clarify_used: false, reminder_sent: false, replied: false, opted_out: false,
     waiting_since: now, reminder_at: null, closed_at: null, reason: "Offer sent at the standard fee",
   };
 }
 
 export function offerDraft(r: InviteRecord): Draft {
   return toCreator(r, "offer",
-    `Hi ${firstName(r)},\n\nWe'd love to work with you on Glowleaf's upcoming campaign.\n\n${brief(r)}\n\nOur fee for this is ${formatINR(r.state.offered_fee)}.\n\nCould you reply to this email to let us know if you're in? A simple "yes" confirms it.`);
+    `Hi ${firstName(r)},\n\nWe've been following your ${r.creator.niche ? r.creator.niche.toLowerCase() + " " : ""}content and think you'd be a great fit for Glowleaf's next launch. Your audience trusts your routine, and this is a product we're genuinely proud of.\n\n${brief(r)}\n\nWe'd like to offer you ${formatINR(r.state.offered_fee)} for this collaboration.\n\nIf you're in, just reply "yes" and we'll lock in your spot. We're finalising the creator line-up for this launch, so we'd love to hear from you soon.`);
 }
 
 function close(s: InviteState, status: InviteState["status"], now: string, reason: string, fee: number | null = null) {
@@ -66,7 +66,7 @@ function escalationDraft(r: InviteRecord, terms: string[], replyText: string): D
       `${r.creator.name} (${r.creator.email}) has asked for something the brief doesn't cover:\n` +
       terms.map((t) => `  - ${t}`).join("\n") +
       `\n\nThe system has neither agreed nor refused. This is your call; reply to the creator directly in the thread "${threadSubject(r)}".\n\n` +
-      `${brief(r)}\nFee on the table: ${formatINR(s.offered_fee)} (standard ${formatINR(r.creator.standard_fee)}, approved max ${formatINR(r.creator.max_fee)})\n\n` +
+      `${brief(r)}\nFee currently offered to the creator: ${formatINR(s.offered_fee)}\n\n` +
       `Their message:\n"""\n${replyText.trim().slice(0, 2000)}\n"""\n\nNo further automatic emails will go to this creator for ${r.invite.invite_id}.`,
   };
 }
@@ -105,7 +105,7 @@ export function applyReply(r: InviteRecord, reading: Reading, replyText: string,
   // 3. A plain no.
   if (reading.intent === "decline") {
     close(s, "DECLINED", now, "Creator declined");
-    return { drafts: [toCreator(r, "thanks_decline", `Hi ${firstName(r)},\n\nThanks for letting us know. We hope to work together on a future campaign.`)], note: "Declined by creator" };
+    return { drafts: [toCreator(r, "thanks_decline", `Hi ${firstName(r)},\n\nThanks for letting us know, we completely understand. We'll keep you in mind for future Glowleaf launches and hope to work together soon.`)], note: "Declined by creator" };
   }
 
   // 4. A fee was named.
@@ -122,7 +122,7 @@ export function applyReply(r: InviteRecord, reading: Reading, replyText: string,
       wait(s, now);
       s.reason = `Agreed to ${formatINR(agreed)}; waiting for the creator's yes`;
       return {
-        drafts: [toCreator(r, "agree_fee", `Hi ${firstName(r)},\n\nWe can do ${formatINR(agreed)} for this campaign.\n\n${brief(r)}\n\nPlease reply "yes" to confirm at ${formatINR(agreed)} and we'll lock it in.`)],
+        drafts: [toCreator(r, "agree_fee", `Hi ${firstName(r)},\n\nThanks for being upfront with us. We'd really like you on this launch, so we can make ${formatINR(agreed)} work.\n\n${brief(r)}\n\nReply "yes" to confirm at ${formatINR(agreed)} and we'll lock in your spot and send the product details.`)],
         note: `Fee ${agreed} is within max; asked creator to confirm`,
       };
     }
@@ -134,7 +134,7 @@ export function applyReply(r: InviteRecord, reading: Reading, replyText: string,
       wait(s, now);
       s.reason = `Asked ${formatINR(f)}; came back once with the max ${formatINR(max)}`;
       return {
-        drafts: [toCreator(r, "counter", `Hi ${firstName(r)},\n\nThank you for coming back to us. The most we can offer for this campaign is ${formatINR(max)}.\n\n${brief(r)}\n\nIf that works for you, just reply "yes" to confirm at ${formatINR(max)}.`)],
+        drafts: [counterDraft(r, max)],
         note: `Asked ${f} > max ${max}; countered once at max`,
       };
     }
@@ -142,18 +142,27 @@ export function applyReply(r: InviteRecord, reading: Reading, replyText: string,
     return { drafts: [politeNo(r)], note: `Asked ${f} again after the counter; politely declined` };
   }
 
-  // 5. Wants more money but names no number.
+  // 5. Wants more money but names no number. First a step up (halfway to the max),
+  // then, if they push again, the final offer at the max. Never above the max.
   if (reading.intent === "counter") {
     if (s.offered_fee < max && !s.counter_used) {
+      const step = Math.round((s.offered_fee + max) / 2 / 500) * 500;
+      if (!s.stepped_up && step > s.offered_fee && step < max) {
+        s.stepped_up = true;
+        s.offered_fee = step;
+        wait(s, now);
+        s.reason = `Asked for more without a number; stepped up to ${formatINR(step)}`;
+        return {
+          drafts: [toCreator(r, "counter", `Hi ${firstName(r)},\n\nWe hear you, and we want this to work well for you too. We can raise our offer to ${formatINR(step)} for this collaboration.\n\n${brief(r)}\n\nReply "yes" to confirm at ${formatINR(step)} and we'll lock in your spot.`)],
+          note: `Asked for more without a number; stepped up to ${step}`,
+        };
+      }
       s.counter_used = true;
       s.stage = "countered";
       s.offered_fee = max;
       wait(s, now);
-      s.reason = `Asked for more; came back once with the max ${formatINR(max)}`;
-      return {
-        drafts: [toCreator(r, "counter", `Hi ${firstName(r)},\n\nUnderstood. The most we can offer for this campaign is ${formatINR(max)}.\n\nIf that works for you, just reply "yes" to confirm at ${formatINR(max)}.`)],
-        note: "Asked for more without a number; countered once at max",
-      };
+      s.reason = `Asked for more; came back once with the final offer ${formatINR(max)}`;
+      return { drafts: [counterDraft(r, max)], note: "Asked for more again; final offer at max" };
     }
     close(s, "DECLINED", now, "Wanted more than the approved max; politely declined");
     return { drafts: [politeNo(r)], note: "Wanted more than max; politely declined" };
@@ -172,20 +181,25 @@ export function applyReply(r: InviteRecord, reading: Reading, replyText: string,
     wait(s, now);
     s.reason = "Reply was unclear; asked once for clarification";
     return {
-      drafts: [toCreator(r, "clarify", `Hi ${firstName(r)},\n\nThanks for your reply. Just to be sure we understand: would you like to go ahead at ${formatINR(s.offered_fee)}?\n\nPlease reply "yes" to confirm, or "no" if it doesn't work for you.`)],
+      drafts: [toCreator(r, "clarify", `Hi ${firstName(r)},\n\nThanks for your reply! Just so we get this right: would you like to go ahead with the collaboration at ${formatINR(s.offered_fee)}?\n\nA quick "yes" confirms your spot, or "no" if it doesn't suit you this time.`)],
       note: "Unclear; asked once for clarification",
     };
   }
   close(s, "DECLINED", now, "Still unclear after one clarification; treated as a no");
-  return { drafts: [toCreator(r, "thanks_decline", `Hi ${firstName(r)},\n\nThanks for your time. We'll leave this campaign here and hope to work together in future.`)], note: "Still unclear after clarification; treated as no" };
+  return { drafts: [toCreator(r, "thanks_decline", `Hi ${firstName(r)},\n\nThanks for your time. We'll close this one for now, and we'd be glad to reach out again for a future Glowleaf launch.`)], note: "Still unclear after clarification; treated as no" };
 }
 
 function confirmDraft(r: InviteRecord, fee: number): Draft {
-  return toCreator(r, "confirmation", `Hi ${firstName(r)},\n\nWonderful, you're confirmed for ${r.invite.campaign} at ${formatINR(fee)}.\n\n${brief(r)}\n\nOur team will be in touch with the product and posting details. Thank you!`);
+  return toCreator(r, "confirmation", `Hi ${firstName(r)},\n\nWonderful, welcome on board! You're confirmed for ${r.invite.campaign} at ${formatINR(fee)}.\n\n${brief(r)}\n\nOur team will be in touch shortly with the product and posting details. We're excited to see what you create.`);
+}
+
+function counterDraft(r: InviteRecord, fee: number): Draft {
+  return toCreator(r, "counter",
+    `Hi ${firstName(r)},\n\nThanks for coming back to us, and we understand the value you bring. We've looked at this closely with the team, and we can go to ${formatINR(fee)}. That is our final offer for this launch.\n\n${brief(r)}\n\nWe think it's a strong fit for your audience, and we'd love this to be the start of a longer relationship with Glowleaf. If it works for you, reply "yes" to confirm at ${formatINR(fee)}.`);
 }
 
 function politeNo(r: InviteRecord): Draft {
-  return toCreator(r, "decline", `Hi ${firstName(r)},\n\nThank you for considering it. ${formatINR(r.creator.max_fee)} is the most we can do for this campaign, so we'll have to pass this time. We'd love to work together on a future campaign.`);
+  return toCreator(r, "decline", `Hi ${firstName(r)},\n\nThank you for being open with us. We aren't able to go beyond our final offer for this launch, so we'll have to pass on this one. We genuinely enjoyed the conversation and would love to work with you on a future Glowleaf campaign.`);
 }
 
 /** Time-based steps: one reminder, then NO_RESPONSE; the deadline closes everything still open. */
@@ -203,7 +217,7 @@ export function applyTick(c: Campaign, r: InviteRecord, now: string): Outcome {
     s.reminder_at = now;
     s.reason = "No reply; one reminder sent";
     return {
-      drafts: [toCreator(r, "reminder", `Hi ${firstName(r)},\n\nJust a quick reminder about our message below. We'd love to have you on this campaign at ${formatINR(s.offered_fee)}.\n\n${brief(r)}\n\nA simple "yes" or "no" reply is all we need.`)],
+      drafts: [toCreator(r, "reminder", `Hi ${firstName(r)},\n\nJust following up on our note. We'd still love to have you on this launch at ${formatINR(s.offered_fee)}.\n\n${brief(r)}\n\nWe're finalising the line-up shortly, so a quick "yes" or "no" would really help.`)],
       note: "Reminder sent",
     };
   }
