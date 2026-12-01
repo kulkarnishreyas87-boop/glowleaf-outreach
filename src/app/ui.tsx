@@ -9,6 +9,7 @@ export type Invite = {
   post_deadline: string; manager_email: string; standard_fee: number; max_fee: number; status: string;
   fee: number | null; offered_fee: number; reason: string; counter_used: boolean; clarify_used: boolean; reminder_sent: boolean;
   approval: { proposal: string; created_at: string; email_preview: string | null } | null;
+  nudged_at?: string | null;
 };
 export type Email = { id: string; at: string; direction: "in" | "out"; kind: string; invite_id: string | null; to: string; from: string; subject: string; body: string; delivery: string; reading?: { intent: string; fee: number | null; source: string } };
 export type View = {
@@ -87,8 +88,11 @@ export function Shell({ children, crumbs }: { children: React.ReactNode; crumbs?
 }
 
 /* ---------- small pieces ---------- */
-export function Kpi({ icon, value, label, color }: { icon: string; value: React.ReactNode; label: string; color: string }) {
-  return <div className="kpi" style={{ ["--c" as string]: color }}><div className="ic">{icon}</div><b>{value}</b><span>{label}</span></div>;
+export function Kpi({ icon, value, label, color, href }: { icon: string; value: React.ReactNode; label: string; color: string; href?: string }) {
+  const inner = <><div className="ic">{icon}</div><b>{value}</b><span>{label}{href ? " →" : ""}</span></>;
+  return href
+    ? <Link href={href} className="kpi kpi-link" style={{ ["--c" as string]: color }} aria-label={`${label}: open`}>{inner}</Link>
+    : <div className="kpi" style={{ ["--c" as string]: color }}>{inner}</div>;
 }
 
 export function Donut({ parts, total, center }: { parts: { value: number; color: string }[]; total: number; center: string }) {

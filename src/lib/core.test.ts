@@ -437,3 +437,20 @@ test("resolve: confirm an escalated creator (capped at max), decline, message, r
   const bad = await resolveEscalation({ campaign_id: id, invite_id: "INV-001", action: "confirm", fee: 1 });
   assert.equal(bad.status, 409);
 });
+
+test("remind: manager follows up a NO_RESPONSE creator; their reply reopens and is negotiated", async () => {
+  const id = await start(2);
+  await reply("INV-002", "No thanks");
+  await tick({ now: at(121) });
+  assert.equal(await line(id, "INV-001"), "INV-001 | NO_RESPONSE | -");
+  const notNR = await resolveEscalation({ campaign_id: id, invite_id: "INV-002", action: "remind" });
+  assert.equal(notNR.status, 409);
+  const before = outbox.filter((m) => m.to === "c1@creators.test").length;
+  const r = await resolveEscalation({ campaign_id: id, invite_id: "INV-001", action: "remind", now: at(130) });
+  assert.ok(r.ok);
+  assert.equal(outbox.filter((m) => m.to === "c1@creators.test").length, before + 1);
+  assert.match(outbox.at(-1)!.subject, /^\[INV-001\]/);
+  assert.equal(await line(id, "INV-001"), "INV-001 | NO_RESPONSE | -");
+  await reply("INV-001", "Sorry, missed this. Yes, count me in!", 140);
+  assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 10000");
+});

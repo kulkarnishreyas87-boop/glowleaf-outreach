@@ -35,6 +35,8 @@ export type InviteState = {
   counter_used: boolean;
   /** A vague "more please" got one step-up offer below the max. */
   stepped_up?: boolean;
+  /** When the manager last sent a follow-up to a NO_RESPONSE creator (their reply reopens the invite). */
+  nudged_at?: string | null;
   /** Firm style: how many times the creator has pushed for more. */
   pushes?: number;
   /** Firm style: a tough move drafted by the engine, held until the brand manager approves it. */

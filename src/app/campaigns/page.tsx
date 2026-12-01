@@ -2,13 +2,17 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CampaignCard, Shell, useRecent } from "../ui";
 
 export default function CampaignsPage() {
   const router = useRouter();
   const recent = useRecent();
   const [show, setShow] = useState<"all" | "live" | "done" | "approval">("all");
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("show");
+    if (q === "live" || q === "done" || q === "approval") setShow(q);
+  }, []);
   const list = (recent ?? []).filter((c) => show === "all" || (show === "live" ? !c.all_closed : show === "done" ? c.all_closed : !!c.metrics.awaiting_approval));
   return (
     <Shell crumbs={<><Link href="/">Home</Link> <span>›</span> <b>Campaigns</b></>}>

@@ -102,13 +102,16 @@ export async function handleReply(input: ReplyInput): Promise<ReplyResult> {
     return { ok: false, status: 403, message: `Reply ignored: ${from} is not the creator on ${inviteId}`, campaign_id: campaignId, invite_id: rec0.invite.invite_id, invite_status: rec0.state.status };
   }
   const lastOut = [...snap.emails].reverse().find((e) => e.invite_id === rec0.invite.invite_id && e.direction === "out" && e.kind !== "escalation");
-  const reading = rec0.state.status === "PENDING"
+  // A NO_RESPONSE creator the manager chased again is reopened by their reply.
+  const reopenable = (s: InviteRecord["state"]) => s.status === "NO_RESPONSE" && !!s.nudged_at;
+  const reading = rec0.state.status === "PENDING" || reopenable(rec0.state)
     ? await readReply(text, { offeredFee: rec0.state.offered_fee, deliverables: rec0.invite.deliverables, campaign: rec0.invite.campaign, lastMessageFromBrand: lastOut?.body ?? "" })
     : null;
 
   const upd = await store.updateCampaign(campaignId, async (c) => {
     const r = c.invites.find((x) => x.invite.invite_id === rec0.invite.invite_id)!;
     c.emails.push({ id: randomUUID(), at: now, direction: "in", kind: "reply", invite_id: r.invite.invite_id, to: FROM(), from: r.creator.email, subject: `[${r.invite.invite_id}] reply`, body: text, delivery: "received", reading: reading ?? undefined });
+    if (reading && reopenable(r.state)) r.state = { ...r.state, status: "PENDING", closed_at: null, nudged_at: null, reason: "Replied after the manager's reminder" };
     if (r.state.status !== "PENDING" || !reading) return { note: `Ignored: ${r.invite.invite_id} is already ${r.state.status}`, sent: [] as EmailRecord[], status: r.state.status };
     const before = c.emails.length;
     // A new reply supersedes any move still waiting for approval.
@@ -203,13 +206,28 @@ export async function decideApproval(input: { campaign_id: string; invite_id: st
 export async function resolveEscalation(input: { campaign_id: string; invite_id: string; action: string; fee?: number; message?: string; now?: string }): Promise<{ ok: boolean; status: number; message: string; invite_status?: string; sent?: EmailRecord[] }> {
   const now = input.now ?? new Date().toISOString();
   const action = String(input.action || "").toLowerCase();
-  if (!["confirm", "decline", "message", "resume"].includes(action)) return { ok: false, status: 400, message: 'action must be "confirm", "decline", "message" or "resume"' };
+  if (!["confirm", "decline", "message", "resume", "remind"].includes(action)) return { ok: false, status: 400, message: 'action must be "confirm", "decline", "message", "resume" or "remind"' };
   if (!input.campaign_id || !input.invite_id) return { ok: false, status: 400, message: "campaign_id and invite_id are required" };
   const note = (input.message ?? "").trim().slice(0, 3000);
   if (action === "message" && !note) return { ok: false, status: 400, message: "message text is required" };
   const upd = await store.updateCampaign(input.campaign_id, async (c) => {
     const r = c.invites.find((x) => x.invite.invite_id.toLowerCase() === input.invite_id.toLowerCase());
     if (!r) return { ok: false, status: 404, message: `Invite ${input.invite_id} not found` };
+    if (action === "remind") {
+      // Manager-triggered follow-up to a creator who never replied. Status stays NO_RESPONSE until they answer.
+      if (r.state.status !== "NO_RESPONSE") return { ok: false, status: 409, message: `${r.invite.invite_id} is ${r.state.status}, not NO_RESPONSE` };
+      if (r.state.opted_out || (await store.isDnc(r.creator.email))) return { ok: false, status: 409, message: `${r.invite.invite_id} asked not to be emailed` };
+      const first = (r.creator.name || "there").split(/\s+/)[0];
+      const fee = formatINR(r.state.offered_fee);
+      const before = c.emails.length;
+      await send(c, {
+        kind: "reminder", audience: "creator", subject: `[${r.invite.invite_id}] Glowleaf collaboration: ${r.invite.campaign}`,
+        body: `Hi ${first},\n\nWe didn't want you to miss this. We'd still love to have you on ${r.invite.campaign} at ${fee}.${note ? `\n\n${note}` : ""}\n\nCampaign: ${r.invite.campaign}\nDeliverables: ${r.invite.deliverables}\nPost by: ${r.invite.post_deadline}\n\nJust reply "yes" to lock in your spot, or "no" if it doesn't suit you this time.\n\nWarm regards,\nGlowleaf Partnerships\nGlowleaf Skincare, Mumbai`,
+      }, r.creator.email, r.invite.invite_id, now);
+      r.state.nudged_at = now;
+      r.state.reason = "No response; manager sent a follow-up reminder";
+      return { ok: true, status: 200, message: "Reminder sent", invite_status: r.state.status, sent: c.emails.slice(before) };
+    }
     if (r.state.status !== "ESCALATED") return { ok: false, status: 409, message: `${r.invite.invite_id} is ${r.state.status}, not ESCALATED` };
     if (r.state.opted_out) return { ok: false, status: 409, message: `${r.invite.invite_id} asked not to be emailed` };
     const first = (r.creator.name || "there").split(/\s+/)[0];
@@ -315,6 +333,7 @@ export function view(c: Campaign) {
       counter_used: r.state.counter_used,
       clarify_used: r.state.clarify_used,
       reminder_sent: r.state.reminder_sent,
+      nudged_at: r.state.nudged_at ?? null,
       approval: r.state.pending_approval
         ? { proposal: r.state.pending_approval.proposal, created_at: r.state.pending_approval.created_at, email_preview: r.state.pending_approval.drafts.find((d) => d.audience === "creator")?.body ?? null }
         : null,

@@ -30,7 +30,7 @@ A deal exists only when the creator has clearly said yes to a specific fee. Prom
 | POST | `/api/campaigns` | `multipart/form-data` with the `.xlsx` in `file` (or the raw bytes, or JSON `{file_base64}`). Optional: `reminder_after_min`, `no_response_after_min`, `deadline_min` | `201` campaign with invites, statuses, emails sent; `422` `{ok:false, errors:[...]}` for a bad file |
 | POST | `/api/reply` | `{ "invite_id": "INV-001", "text": "Can you do 13k?", "from"?: "creator@x.com", "campaign_id"?: "..." }` | the decision and the emails it sent |
 | POST | `/api/approve` | `{ "campaign_id": "...", "invite_id": "INV-002", "decision": "approve" \| "reject" }` | sends the held move, or hands the creator to the manager |
-| POST | `/api/resolve` | `{ "campaign_id", "invite_id", "action": "confirm" | "decline" | "message" | "resume", "fee"?, "message"? }` | the manager resolves an ESCALATED creator (fee capped at the max) |
+| POST | `/api/resolve` | `{ "campaign_id", "invite_id", "action": "confirm" | "decline" | "message" | "resume" | "remind", "fee"?, "message"? }` | the manager resolves an ESCALATED creator (fee capped at the max), or sends a follow-up reminder to a NO_RESPONSE creator (their reply reopens them) || "decline" | "message" | "resume", "fee"?, "message"? }` | the manager resolves an ESCALATED creator (fee capped at the max) |
 | POST | `/api/tick` | `{ "campaign_id": "...", "minutes": 61 }` simulates time since upload; empty body = now | changes made, whether the summary went out |
 | GET | `/api/campaigns/:id` | | full state, summary lines, metrics, every email |
 | GET | `/api/campaigns/:id/summary` | | the summary as plain text |

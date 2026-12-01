@@ -39,12 +39,12 @@ export default function Dashboard() {
       </section>
 
       <div className="kpis mb">
-        <Kpi icon="▦" value={t.campaigns} label="Recent campaigns" color="var(--brand-2)" />
-        <Kpi icon="✉" value={t.invites} label="Creators invited" color="var(--info)" />
-        <Kpi icon="✓" value={t.confirmed} label="Deals confirmed" color="var(--ok)" />
-        <Kpi icon="₹" value={inr(t.spend)} label="Confirmed spend" color="var(--brand-3)" />
-        <Kpi icon="!" value={t.approvals} label="Waiting for your approval" color="var(--warn)" />
-        <Kpi icon="⛨" value={t.above} label="Deals above approved max" color="var(--bad)" />
+        <Kpi icon="▦" value={t.campaigns} label="Recent campaigns" href="/campaigns" color="var(--brand-2)" />
+        <Kpi icon="✉" value={t.invites} label="Creators invited" href="/campaigns" color="var(--info)" />
+        <Kpi icon="✓" value={t.confirmed} label="Deals confirmed" href="/campaigns?show=done" color="var(--ok)" />
+        <Kpi icon="₹" value={inr(t.spend)} label="Confirmed spend" href="/campaigns" color="var(--brand-3)" />
+        <Kpi icon="!" value={t.approvals} label="Waiting for your approval" href="/campaigns?show=approval" color="var(--warn)" />
+        <Kpi icon="⛨" value={t.above} label="Deals above approved max" href="/campaigns" color="var(--bad)" />
       </div>
 
       {needApproval.length > 0 && (
