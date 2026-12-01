@@ -40,7 +40,7 @@ export type CreateResult =
   | { ok: false; issues: ValidationIssue[]; notified: EmailRecord[] }
   | { ok: true; campaign: Campaign };
 
-export async function createCampaign(buf: ArrayBuffer | Buffer, fileName: string, opts: { now?: string; timing?: Partial<typeof DEFAULT_TIMING> } = {}): Promise<CreateResult> {
+export async function createCampaign(buf: ArrayBuffer | Buffer, fileName: string, opts: { now?: string; timing?: Partial<typeof DEFAULT_TIMING>; style?: "firm" | "standard" } = {}): Promise<CreateResult> {
   const now = opts.now ?? new Date().toISOString();
   const roster = await parseRoster(buf);
   if (!roster.ok) {
@@ -57,6 +57,7 @@ export async function createCampaign(buf: ArrayBuffer | Buffer, fileName: string
     created_at: now,
     file_name: fileName,
     timing: { ...DEFAULT_TIMING, ...opts.timing },
+    style: opts.style ?? (process.env.NEGOTIATION_STYLE === "standard" ? "standard" : "firm"),
     invites: roster.invitations.map((inv) => {
       const creator = byId.get(inv.creator_id)!;
       return { invite: inv, creator, state: newState(creator.standard_fee, now) };
@@ -109,7 +110,7 @@ export async function handleReply(input: ReplyInput): Promise<ReplyResult> {
     c.emails.push({ id: randomUUID(), at: now, direction: "in", kind: "reply", invite_id: r.invite.invite_id, to: FROM(), from: r.creator.email, subject: `[${r.invite.invite_id}] reply`, body: text, delivery: "received", reading: reading ?? undefined });
     if (r.state.status !== "PENDING" || !reading) return { note: `Ignored: ${r.invite.invite_id} is already ${r.state.status}`, sent: [] as EmailRecord[], status: r.state.status };
     const before = c.emails.length;
-    const out = applyReply(r, reading, text, now);
+    const out = applyReply(r, reading, text, now, c.style ?? "standard");
     if (r.state.opted_out && !/@(example\.(com|org|net)|[^@]*\.(test|invalid|example))$/i.test(r.creator.email)) await store.addDnc(r.creator.email);
     await sendAll(c, r, out.drafts, now);
     await maybeSummary(c, now);
@@ -152,6 +153,7 @@ export function view(c: Campaign) {
     created_at: c.created_at,
     file_name: c.file_name,
     timing: c.timing,
+    negotiation: c.style ?? "standard",
     all_closed: allClosed(c),
     summary_lines: summaryLines(c.invites),
     summary_sent_at: c.summary?.sent_at ?? null,

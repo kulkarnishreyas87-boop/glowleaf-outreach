@@ -35,6 +35,8 @@ export type InviteState = {
   counter_used: boolean;
   /** A vague "more please" got one step-up offer below the max. */
   stepped_up?: boolean;
+  /** Firm style: how many times the creator has pushed for more. */
+  pushes?: number;
   clarify_used: boolean;
   reminder_sent: boolean;
   replied: boolean;
@@ -102,6 +104,8 @@ export type Campaign = {
   file_name: string;
   /** Times in minutes, kept on the campaign so tests can shorten them. */
   timing: { reminder_after_min: number; no_response_after_min: number; deadline_min: number };
+  /** firm: hold the quoted fee, move only when pushed. standard: agree any ask up to the max. */
+  style?: "firm" | "standard";
   invites: InviteRecord[];
   emails: EmailRecord[];
   summary: { sent_at: string; text: string } | null;

@@ -19,9 +19,9 @@ beforeEach(() => { resetMemoryStore(); outbox.length = 0; });
 const T0 = "2026-12-01T10:00:00.000Z";
 const at = (min: number) => new Date(Date.parse(T0) + min * 60000).toISOString();
 
-async function start(n = 10, deliverables?: string) {
+async function start(n = 10, deliverables?: string, style: "firm" | "standard" = "standard") {
   const buf = await makeRoster(sampleCreators(n), sampleInvites(n, deliverables));
-  const r = await createCampaign(buf, "test.xlsx", { now: T0 });
+  const r = await createCampaign(buf, "test.xlsx", { now: T0, style });
   assert.ok(r.ok);
   return r.campaign.id;
 }
@@ -276,4 +276,63 @@ test("opted-out creator (real address) is not emailed in a later campaign", asyn
   assert.ok(r2.ok);
   assert.equal(outbox.filter((m) => m.to === "a@realbrand.in").length, 0);
   assert.equal(await line(r2.campaign.id, "INV-001"), "INV-001 | DECLINED | -");
+});
+
+// ---------- firm negotiation (default style) ----------
+test("firm: yes to the quoted price confirms at the quoted price", async () => {
+  const id = await start(2, undefined, "firm");
+  await reply("INV-001", "Yes, count me in!");
+  await reply("INV-002", "Ok, 10k works for me");
+  assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 10000");
+  assert.equal(await line(id, "INV-002"), "INV-002 | CONFIRMED | 10000");
+});
+
+test("firm: first push is held at the quoted fee; yes then confirms it", async () => {
+  const id = await start(1, undefined, "firm");
+  const a = await reply("INV-001", "Can you do 13k?");
+  assert.match(a.sent![0].body, /₹10,000 is our fee/);
+  assert.doesNotMatch(a.sent![0].body, /₹13,000|₹12,000|₹14,000/);
+  await reply("INV-001", "Okay fine, yes", 2);
+  assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 10000");
+});
+
+test("firm: hold -> increment -> final offer at max -> polite no", async () => {
+  const id = await start(1, undefined, "firm");
+  const p1 = await reply("INV-001", "I charge 25k");
+  assert.match(p1.sent![0].body, /₹10,000 is our fee/);
+  const p2 = await reply("INV-001", "No, I really need 25k for this", 2);
+  assert.match(p2.sent![0].body, /₹12,000/);
+  assert.match(p2.sent![0].body, /one-time adjustment/);
+  const p3 = await reply("INV-001", "Still not enough, I need 20k", 3);
+  assert.match(p3.sent![0].body, /₹14,000/);
+  assert.match(p3.sent![0].body, /final offer/);
+  await reply("INV-001", "I can't do it below 18k", 4);
+  assert.equal(await line(id, "INV-001"), "INV-001 | DECLINED | -");
+});
+
+test("firm: accepting the increment confirms the increment", async () => {
+  const id = await start(1, undefined, "firm");
+  await reply("INV-001", "Can you do better on the fee?");
+  await reply("INV-001", "That's too low, please increase it", 2);
+  await reply("INV-001", "Okay, deal", 3);
+  assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 12000");
+});
+
+test("firm: a modest ask below the increment is met on the second push", async () => {
+  const id = await start(1, undefined, "firm");
+  await reply("INV-001", "Could you do 11k?");
+  const p2 = await reply("INV-001", "11k is really my minimum", 2);
+  assert.match(p2.sent![0].body, /₹11,000/);
+  await reply("INV-001", "Yes", 3);
+  assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 11000");
+});
+
+test("firm: never above max, and the max is offered at most once", async () => {
+  const id = await start(1, undefined, "firm");
+  for (const [i, t] of ["50k please", "50k is final", "need 50k", "50k or nothing", "yes at 50k"].entries()) await reply("INV-001", t, i + 1);
+  const c = (await getCampaign(id))!;
+  const sentFees = c.emails.filter((e) => e.direction === "out").flatMap((e) => (e.body.match(/₹[\d,]+/g) ?? []).map((x) => Number(x.replace(/\D/g, ""))));
+  assert.ok(sentFees.every((f) => f <= 14000));
+  assert.equal(c.emails.filter((e) => /That is our final offer/.test(e.body)).length, 1);
+  assert.equal(await line(id, "INV-001"), "INV-001 | DECLINED | -");
 });

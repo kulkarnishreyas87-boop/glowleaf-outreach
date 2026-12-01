@@ -72,7 +72,91 @@ function escalationDraft(r: InviteRecord, terms: string[], replyText: string): D
 }
 
 /** Applies one creator reply. Mutates r.state and returns the emails to send. */
-export function applyReply(r: InviteRecord, reading: Reading, replyText: string, now: string): Outcome {
+export type Style = "firm" | "standard";
+
+/** Round to the nearest ₹500. */
+const r500 = (n: number) => Math.round(n / 500) * 500;
+
+/**
+ * Firm negotiation ladder. The quoted fee is held on the first push; each further push
+ * moves one rung: hold -> step up (halfway to max) -> final offer (max, once) -> polite no.
+ * A creator who names a fee at or below what's on the table, or says yes, is confirmed.
+ * Returns null for replies it doesn't handle (unclear), so the caller can clarify.
+ */
+function firmNegotiate(r: InviteRecord, reading: Reading, now: string): Outcome | null {
+  const s = r.state;
+  const max = r.creator.max_fee;
+  const f = reading.fee;
+
+  // Agreement to the quoted price (or less): confirm at what they agreed to.
+  if (f !== null && f <= s.offered_fee && (reading.explicit_yes || reading.intent === "accept")) {
+    close(s, "CONFIRMED", now, f === s.offered_fee ? `Agreed to the quoted ${formatINR(f)}` : `Agreed at ${formatINR(f)}`, f);
+    return { drafts: [confirmDraft(r, f)], note: `Confirmed at ${f}` };
+  }
+  const pushing = (f !== null && f > s.offered_fee) || (reading.intent === "counter" && f === null);
+  if (!pushing) return null;
+
+  s.pushes = (s.pushes ?? 0) + 1;
+  const asked = f !== null ? ` (asked ${formatINR(f)})` : "";
+
+  // Push 1: hold the quoted fee.
+  if (s.pushes === 1) {
+    wait(s, now);
+    s.reason = `Pushed for more${asked}; held the quoted ${formatINR(s.offered_fee)}`;
+    return { drafts: [holdDraft(r)], note: `Push 1${asked}: held at ${s.offered_fee}` };
+  }
+
+  // Push 2: one increment, halfway to the max (or their ask, if lower).
+  if (s.pushes === 2) {
+    const step = r500((s.offered_fee + max) / 2);
+    const offer = Math.min(f ?? step, step);
+    if (offer > s.offered_fee && offer < max) {
+      if (f !== null && f <= offer && reading.explicit_yes) {
+        close(s, "CONFIRMED", now, `Agreed at ${formatINR(f)} after pushing`, f);
+        return { drafts: [confirmDraft(r, f)], note: `Confirmed at ${f}` };
+      }
+      s.offered_fee = offer;
+      s.stage = "confirm_fee";
+      s.stepped_up = true;
+      wait(s, now);
+      s.reason = `Pushed again${asked}; one increment to ${formatINR(offer)}`;
+      return { drafts: [incrementDraft(r, offer)], note: `Push 2${asked}: incremented to ${offer}` };
+    }
+    s.pushes = 3; // no room for a middle step; go straight to the final offer
+  }
+
+  // Push 3: final offer, at the max at most and only once.
+  if (s.pushes === 3 && !s.counter_used) {
+    const offer = Math.min(f ?? max, max);
+    if (f !== null && f <= max && reading.explicit_yes) {
+      close(s, "CONFIRMED", now, `Agreed at ${formatINR(f)} after pushing`, f);
+      return { drafts: [confirmDraft(r, f)], note: `Confirmed at ${f}` };
+    }
+    s.counter_used = true;
+    s.offered_fee = offer;
+    s.stage = "countered";
+    wait(s, now);
+    s.reason = `Kept pushing${asked}; final offer ${formatINR(offer)}`;
+    return { drafts: [counterDraft(r, offer)], note: `Push 3${asked}: final offer ${offer}` };
+  }
+
+  // Anything beyond the final offer: polite no.
+  close(s, "DECLINED", now, `Still pushing${asked} after the final offer; politely declined`);
+  return { drafts: [politeNo(r)], note: `Pushed past the final offer${asked}; politely declined` };
+}
+
+function holdDraft(r: InviteRecord): Draft {
+  const fee = formatINR(r.state.offered_fee);
+  return toCreator(r, "counter",
+    `Hi ${firstName(r)},\n\nThanks for coming back to us. We've priced this campaign carefully for the scope of work, and ${fee} is our fee for it. It's a fair rate for ${r.invite.deliverables}, and we'd really like you to be part of this launch.\n\n${brief(r)}\n\nReply "yes" and we'll lock in your spot at ${fee}.`);
+}
+
+function incrementDraft(r: InviteRecord, fee: number): Draft {
+  return toCreator(r, "counter",
+    `Hi ${firstName(r)},\n\nWe don't usually move on our fee, but we value your work and want this to work for both of us. We can go to ${formatINR(fee)} for this launch. This is a one-time adjustment.\n\n${brief(r)}\n\nReply "yes" to confirm at ${formatINR(fee)} and we'll lock in your spot.`);
+}
+
+export function applyReply(r: InviteRecord, reading: Reading, replyText: string, now: string, style: Style = "standard"): Outcome {
   const s = r.state;
   if (s.status !== "PENDING") return { drafts: [], note: `Ignored: ${r.invite.invite_id} is already ${s.status}` };
   s.replied = true;
@@ -108,8 +192,14 @@ export function applyReply(r: InviteRecord, reading: Reading, replyText: string,
     return { drafts: [toCreator(r, "thanks_decline", `Hi ${firstName(r)},\n\nThanks for letting us know, we completely understand. We'll keep you in mind for future Glowleaf launches and hope to work together soon.`)], note: "Declined by creator" };
   }
 
+  // 4F. Firm style: hold the quoted fee, move only when the creator keeps pushing.
+  if (style === "firm") {
+    const out = firmNegotiate(r, reading, now);
+    if (out) return out;
+  }
+
   // 4. A fee was named.
-  if (reading.fee !== null) {
+  if (style === "standard" && reading.fee !== null) {
     const f = reading.fee;
     if (f <= max) {
       const agreed = Math.max(Math.min(f, max), 1);
@@ -144,7 +234,7 @@ export function applyReply(r: InviteRecord, reading: Reading, replyText: string,
 
   // 5. Wants more money but names no number. First a step up (halfway to the max),
   // then, if they push again, the final offer at the max. Never above the max.
-  if (reading.intent === "counter") {
+  if (style === "standard" && reading.intent === "counter") {
     if (s.offered_fee < max && !s.counter_used) {
       const step = Math.round((s.offered_fee + max) / 2 / 500) * 500;
       if (!s.stepped_up && step > s.offered_fee && step < max) {
@@ -195,7 +285,7 @@ function confirmDraft(r: InviteRecord, fee: number): Draft {
 
 function counterDraft(r: InviteRecord, fee: number): Draft {
   return toCreator(r, "counter",
-    `Hi ${firstName(r)},\n\nThanks for coming back to us, and we understand the value you bring. We've looked at this closely with the team, and we can go to ${formatINR(fee)}. That is our final offer for this launch.\n\n${brief(r)}\n\nWe think it's a strong fit for your audience, and we'd love this to be the start of a longer relationship with Glowleaf. If it works for you, reply "yes" to confirm at ${formatINR(fee)}.`);
+    `Hi ${firstName(r)},\n\nWe've reviewed this with the team and stretched as far as we can: ${formatINR(fee)}. That is our final offer for this launch, and it won't move further.\n\n${brief(r)}\n\nIt's a strong fit for your audience, and creators who work well with us on launches like this are the ones we come back to. Reply "yes" to confirm at ${formatINR(fee)}.`);
 }
 
 function politeNo(r: InviteRecord): Draft {

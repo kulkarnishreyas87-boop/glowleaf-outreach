@@ -27,6 +27,7 @@ export default function Home() {
   const [replyText, setReplyText] = useState("");
   const [note, setNote] = useState("");
   const [fast, setFast] = useState(false);
+  const [style, setStyle] = useState<"firm" | "standard">("firm");
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async (id: string) => {
@@ -59,6 +60,7 @@ export default function Home() {
     setBusy(true); setFail(null); setView(null); setNote("");
     const fd = new FormData();
     fd.append("file", file);
+    fd.append("negotiation", style);
     if (fast) { fd.append("reminder_after_min", "2"); fd.append("no_response_after_min", "2"); fd.append("deadline_min", "10"); }
     try {
       const r = await fetch("/api/campaigns", { method: "POST", body: fd });
@@ -99,7 +101,7 @@ export default function Home() {
       <header className="top">
         <div>
           <h1>Glowleaf Creator Outreach</h1>
-          <p>Upload the campaign roster. Every creator is offered their standard fee. Counters are agreed up to the approved max, met once at the max, then politely declined. Exclusivity and ad-rights asks go to the manager. You get one summary when everyone is accounted for.</p>
+          <p>Upload the campaign roster. Every creator is offered their standard fee. In firm mode the fee is held on the first push, raised once on the second, offered at the approved max as a final offer on the third, then politely declined. The max is never exceeded or revealed. Exclusivity and ad-rights asks go to the manager. You get one summary when everyone is accounted for.</p>
         </div>
         <a className="btn ghost" href="/samples/glowleaf_template.xlsx" download>Download template</a>
       </header>
@@ -109,6 +111,12 @@ export default function Home() {
         <div className="row">
           <input ref={fileRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-label="Roster file" />
           <button onClick={upload} disabled={!file || busy}>{busy ? "Working..." : "Upload and start outreach"}</button>
+          <label className="small muted">Negotiation{" "}
+            <select value={style} onChange={(e) => setStyle(e.target.value as "firm" | "standard")} aria-label="Negotiation style">
+              <option value="firm">Firm: hold the quoted fee, move only when pushed</option>
+              <option value="standard">Standard: agree any ask up to the approved max</option>
+            </select>
+          </label>
           <label className="small muted"><input type="checkbox" checked={fast} onChange={(e) => setFast(e.target.checked)} /> Demo timing (reminder after 2 min, deadline 10 min)</label>
         </div>
         <p className="small muted" style={{ marginBottom: 0 }}>

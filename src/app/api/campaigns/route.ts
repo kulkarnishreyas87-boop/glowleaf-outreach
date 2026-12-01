@@ -44,7 +44,9 @@ export async function POST(req: Request) {
     const timing = Object.fromEntries(
       (["reminder_after_min", "no_response_after_min", "deadline_min"] as const).map((k) => [k, num(k)]).filter(([, v]) => v !== undefined),
     );
-    const r = await createCampaign(buf, name, { timing });
+    const ns = String(opts.negotiation ?? opts.style ?? "").toLowerCase();
+    const style = ns === "standard" || ns === "firm" ? (ns as "standard" | "firm") : undefined;
+    const r = await createCampaign(buf, name, { timing, style });
     if (!r.ok) {
       return json({
         ok: false,
