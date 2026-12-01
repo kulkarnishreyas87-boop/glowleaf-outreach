@@ -18,7 +18,7 @@ export default function Overview({ params }: { params: Promise<{ id: string }> }
               <Kpi icon="✉" value={m.invites} label="Creators invited" color="var(--info)" />
               <Kpi icon="✓" value={m.confirmed} label="Confirmed" color="var(--ok)" />
               <Kpi icon="!" value={m.awaiting_approval ?? 0} label="Waiting for your approval" color="var(--warn)" />
-              <Kpi icon="↗" value={m.escalated} label="Escalated to you" color="var(--esc)" />
+              <Kpi icon="↗" value={<Link href={`/campaigns/${id}/approvals`} style={{ color: "inherit" }}>{m.escalated}</Link>} label="Escalated to you (resolve →)" color="var(--esc)" />
               <Kpi icon="✕" value={(m.declined ?? 0) + (m.no_response ?? 0)} label="Declined / no response" color="var(--bad)" />
               <Kpi icon="₹" value={inr(m.spend_confirmed)} label="Confirmed spend" color="var(--brand-3)" />
             </div>

@@ -172,10 +172,11 @@ export function CampaignHeader({ v, busy, onJump }: { v: View; busy: boolean; on
   const path = usePathname();
   const base = `/campaigns/${v.campaign_id}`;
   const approvals = v.invites.filter((r) => r.approval).length;
+  const escalatedN = v.invites.filter((r) => r.status === "ESCALATED").length;
   const tabs = [
     { href: base, label: "Overview" },
     { href: `${base}/creators`, label: `Creators (${v.invites.length})` },
-    { href: `${base}/approvals`, label: `Approvals${approvals ? ` (${approvals})` : ""}` },
+    { href: `${base}/approvals`, label: `Approvals${approvals + escalatedN ? ` (${approvals + escalatedN})` : ""}` },
     { href: `${base}/emails`, label: `Emails (${v.emails.length})` },
   ];
   return (
@@ -197,7 +198,7 @@ export function CampaignHeader({ v, busy, onJump }: { v: View; busy: boolean; on
         </div>
       </div>
       <div className="subtabs mb" role="tablist">
-        {tabs.map((t) => <Link key={t.href} href={t.href} className={path === t.href ? "on" : ""} role="tab" aria-selected={path === t.href}>{t.label}{t.label.startsWith("Approvals") && approvals ? <i className="dot" /> : null}</Link>)}
+        {tabs.map((t) => <Link key={t.href} href={t.href} className={path === t.href ? "on" : ""} role="tab" aria-selected={path === t.href}>{t.label}{t.label.startsWith("Approvals") && approvals + escalatedN ? <i className="dot" /> : null}</Link>)}
       </div>
     </>
   );
@@ -217,6 +218,39 @@ export function CampaignPage({ id, children }: { id: string; children: (c: Retur
       {!c.view && !c.missing && <div className="card empty">Loading campaign…</div>}
       {c.view && <><CampaignHeader v={c.view} busy={c.busy} onJump={jump} />{children(c)}</>}
     </Shell>
+  );
+}
+
+/** Actions for an ESCALATED creator: confirm at a fee, decline, send a message, or hand back to automation. */
+export function ResolvePanel({ r, busy, closed, onDone, onCancel, post }: {
+  r: Invite; busy: boolean; closed: boolean; onDone?: () => void; onCancel?: () => void;
+  post: (path: string, body: object) => Promise<{ ok?: boolean; message?: string; error?: string }>;
+}) {
+  const [fee, setFee] = useState(String(r.offered_fee));
+  const [note, setNote] = useState("");
+  const act = async (action: "confirm" | "decline" | "message" | "resume") => {
+    const j = await post("/api/resolve", { invite_id: r.invite_id, action, fee: action === "confirm" ? Number(fee) : undefined, message: note || undefined });
+    say(`${r.invite_id}: ${j.message ?? j.error}`);
+    if (j.ok) { setNote(""); onDone?.(); }
+  };
+  const feeNum = Number(fee);
+  const overMax = Number.isFinite(feeNum) && feeNum > r.max_fee;
+  return (
+    <div className="resolve">
+      <div className="small muted" style={{ marginBottom: 8 }}>{r.reason}. Decide what happens next. Your note (optional) is added to the email to {r.creator_name.split(" ")[0]}.</div>
+      <textarea placeholder={`Optional note to ${r.creator_name}, e.g. "We can agree to 30-day exclusivity."`} value={note} onChange={(e) => setNote(e.target.value)} />
+      <div className="row" style={{ marginTop: 10 }}>
+        <label className="fee-input">₹<input type="number" min={1} max={r.max_fee} step={500} value={fee} onChange={(e) => setFee(e.target.value)} aria-label="Fee to confirm" /></label>
+        <button className="btn btn-ok btn-sm" disabled={busy || overMax || !(feeNum > 0)} onClick={() => act("confirm")}>✓ Confirm deal at {inr(feeNum || 0)}</button>
+        <button className="btn btn-danger btn-sm" disabled={busy} onClick={() => act("decline")}>✕ Decline</button>
+        <button className="btn btn-ghost btn-sm" disabled={busy || !note.trim()} onClick={() => act("message")} title="Send your note and keep handling it yourself">✉ Send message only</button>
+        <button className="btn btn-ghost btn-sm" disabled={busy || closed} onClick={() => act("resume")} title={closed ? "Campaign already closed" : "Let the system continue negotiating"}>↺ Hand back to auto</button>
+        {onCancel && <button className="btn btn-ghost btn-sm" onClick={onCancel}>Cancel</button>}
+      </div>
+      <div className="small muted" style={{ marginTop: 6 }}>
+        {overMax ? <span style={{ color: "var(--bad)" }}>Above the approved max of {inr(r.max_fee)}; not allowed.</span> : <>Approved max for this creator: {inr(r.max_fee)} (never shown to the creator).</>}
+      </div>
+    </div>
   );
 }
 

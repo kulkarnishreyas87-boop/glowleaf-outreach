@@ -195,6 +195,58 @@ export async function decideApproval(input: { campaign_id: string; invite_id: st
   return upd.result;
 }
 
+/**
+ * The brand manager resolves an ESCALATED creator herself.
+ * confirm: deal at a fee (never above the approved max) · decline: polite no ·
+ * message: send her own note, keep it escalated · resume: hand back to the automatic flow.
+ */
+export async function resolveEscalation(input: { campaign_id: string; invite_id: string; action: string; fee?: number; message?: string; now?: string }): Promise<{ ok: boolean; status: number; message: string; invite_status?: string; sent?: EmailRecord[] }> {
+  const now = input.now ?? new Date().toISOString();
+  const action = String(input.action || "").toLowerCase();
+  if (!["confirm", "decline", "message", "resume"].includes(action)) return { ok: false, status: 400, message: 'action must be "confirm", "decline", "message" or "resume"' };
+  if (!input.campaign_id || !input.invite_id) return { ok: false, status: 400, message: "campaign_id and invite_id are required" };
+  const note = (input.message ?? "").trim().slice(0, 3000);
+  if (action === "message" && !note) return { ok: false, status: 400, message: "message text is required" };
+  const upd = await store.updateCampaign(input.campaign_id, async (c) => {
+    const r = c.invites.find((x) => x.invite.invite_id.toLowerCase() === input.invite_id.toLowerCase());
+    if (!r) return { ok: false, status: 404, message: `Invite ${input.invite_id} not found` };
+    if (r.state.status !== "ESCALATED") return { ok: false, status: 409, message: `${r.invite.invite_id} is ${r.state.status}, not ESCALATED` };
+    if (r.state.opted_out) return { ok: false, status: 409, message: `${r.invite.invite_id} asked not to be emailed` };
+    const first = (r.creator.name || "there").split(/\s+/)[0];
+    const subject = `[${r.invite.invite_id}] Glowleaf collaboration: ${r.invite.campaign}`;
+    const sign = "\n\nWarm regards,\nGlowleaf Partnerships\nGlowleaf Skincare, Mumbai";
+    const brief = `Campaign: ${r.invite.campaign}\nDeliverables: ${r.invite.deliverables}\nPost by: ${r.invite.post_deadline}`;
+    const extra = note ? `\n\n${note}` : "";
+    const before = c.emails.length;
+    let msg = "";
+    if (action === "confirm") {
+      const fee = Math.round(Number(input.fee ?? r.state.offered_fee));
+      if (!Number.isFinite(fee) || fee <= 0) return { ok: false, status: 400, message: "fee must be a positive number" };
+      if (fee > r.creator.max_fee) return { ok: false, status: 400, message: `fee ${formatINR(fee)} is above the approved max ${formatINR(r.creator.max_fee)}` };
+      r.state = { ...r.state, status: "CONFIRMED", final_fee: fee, offered_fee: fee, closed_at: now, reason: `Confirmed by the manager at ${formatINR(fee)}` };
+      await send(c, { kind: "confirmation", audience: "creator", subject, body: `Hi ${first},\n\nGreat news: you're confirmed for ${r.invite.campaign} at ${formatINR(fee)}.${extra}\n\n${brief}\n\nOur team will be in touch shortly with the product and posting details.${sign}` }, r.creator.email, r.invite.invite_id, now);
+      msg = `Confirmed at ${fee}`;
+    } else if (action === "decline") {
+      r.state = { ...r.state, status: "DECLINED", final_fee: null, closed_at: now, reason: "Declined by the manager" };
+      await send(c, { kind: "decline", audience: "creator", subject, body: `Hi ${first},\n\nThank you for your time and for being open with us. We won't be able to go ahead on these terms for this launch.${extra}\n\nWe'd love to work with you on a future Glowleaf campaign.${sign}` }, r.creator.email, r.invite.invite_id, now);
+      msg = "Declined";
+    } else if (action === "message") {
+      await send(c, { kind: "holding", audience: "creator", subject, body: `Hi ${first},\n\n${note}${sign}` }, r.creator.email, r.invite.invite_id, now);
+      r.state.reason = "Manager is handling this creator directly (message sent)";
+      msg = "Message sent; still with you";
+    } else {
+      if (c.summary) return { ok: false, status: 409, message: "The campaign is closed (summary sent), so it can't go back to automation. Confirm or decline instead." };
+      r.state = { ...r.state, status: "PENDING", closed_at: null, waiting_since: now, pending_approval: null, reason: "Handed back to automation by the manager" };
+      if (note) await send(c, { kind: "holding", audience: "creator", subject, body: `Hi ${first},\n\n${note}${sign}` }, r.creator.email, r.invite.invite_id, now);
+      msg = "Handed back to automation";
+    }
+    await maybeSummary(c, now);
+    return { ok: true, status: 200, message: msg, invite_status: r.state.status, sent: c.emails.slice(before) };
+  });
+  if (!upd) return { ok: false, status: 404, message: `Campaign ${input.campaign_id} not found` };
+  return upd.result;
+}
+
 /** Runs reminders, no-response marking, the deadline and the summary for open campaigns. */
 export async function tick(opts: { campaign_id?: string; now?: string } = {}): Promise<{ campaign_id: string; changes: string[]; summary_sent: boolean }[]> {
   const now = opts.now ?? new Date().toISOString();

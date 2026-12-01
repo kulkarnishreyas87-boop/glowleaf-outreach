@@ -169,3 +169,9 @@ footer.foot { max-width: 1240px; margin: 0 auto; padding: 0 16px 32px; color: va
 .crumbs a { color: var(--muted); }
 @media (max-width: 900px) { .mainnav a span + * { display: none; } .mainnav a { padding: 7px 9px; } }
 @media (max-width: 640px) { .mainnav { display: none; } }
+
+/* ---------- resolve escalations ---------- */
+.resolve { margin-top: 10px; padding: 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--esc) 35%, var(--line)); background: color-mix(in srgb, var(--esc-bg) 55%, var(--surface)); }
+.fee-input { display: inline-flex; align-items: center; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; font-weight: 600; }
+.fee-input input { width: 90px; border: 0; background: transparent; color: var(--fg); font: inherit; outline: none; }
+.btn-esc { background: var(--esc); color: #fff; }

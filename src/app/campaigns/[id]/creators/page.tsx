@@ -1,13 +1,14 @@
 "use client";
 
 import { use, useState } from "react";
-import { CampaignPage, STATUS, colorFor, inr, initials, say } from "../../../ui";
+import { CampaignPage, ResolvePanel, STATUS, colorFor, inr, initials, say } from "../../../ui";
 
 export default function Creators({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const [filter, setFilter] = useState("ALL");
   const [replyFor, setReplyFor] = useState<string | null>(null);
   const [text, setText] = useState("");
+  const [resolveFor, setResolveFor] = useState<string | null>(null);
   return (
     <CampaignPage id={id}>
       {({ view: v, counts, busy, post }) => {
@@ -46,8 +47,14 @@ export default function Creators({ params }: { params: Promise<{ id: string }> }
                             <div className="row" style={{ marginTop: 6 }}><button className="btn btn-primary btn-sm" disabled={busy || !text.trim()} onClick={() => send(r.invite_id)}>Send reply</button><button className="btn btn-ghost btn-sm" onClick={() => setReplyFor(null)}>Cancel</button></div>
                           </div>
                         )}
+                        {resolveFor === r.invite_id && r.status === "ESCALATED" && (
+                          <ResolvePanel r={r} busy={busy} closed={!!v!.summary_sent_at} post={post} onDone={() => setResolveFor(null)} onCancel={() => setResolveFor(null)} />
+                        )}
                       </td>
-                      <td>{r.status === "PENDING" && replyFor !== r.invite_id && <button className="btn btn-ghost btn-sm" onClick={() => { setReplyFor(r.invite_id); setText(""); }}>↩ Reply as creator</button>}</td>
+                      <td>
+                        {r.status === "PENDING" && replyFor !== r.invite_id && <button className="btn btn-ghost btn-sm" onClick={() => { setReplyFor(r.invite_id); setText(""); }}>↩ Reply as creator</button>}
+                        {r.status === "ESCALATED" && resolveFor !== r.invite_id && <button className="btn btn-esc btn-sm" onClick={() => setResolveFor(r.invite_id)}>⚖ Resolve</button>}
+                      </td>
                     </tr>
                   ))}
                   {shown.length === 0 && <tr><td colSpan={7} className="empty">Nothing in this view.</td></tr>}

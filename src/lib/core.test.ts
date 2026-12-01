@@ -8,7 +8,7 @@ import { parseFee, formatINR } from "./money";
 import { readByRules } from "./reader";
 import { parseRoster } from "./roster";
 import { makeRoster, sampleCreators, sampleInvites, MGR } from "./testkit";
-import { createCampaign, handleReply, tick, view, decideApproval } from "./service";
+import { createCampaign, handleReply, tick, view, decideApproval, resolveEscalation } from "./service";
 import { setMailer } from "./mailer";
 import { resetMemoryStore, getCampaign } from "./store";
 
@@ -411,4 +411,29 @@ test("approval: pending at the deadline becomes ESCALATED; bad decisions are rej
   assert.equal(await line(id, "INV-001"), "INV-001 | ESCALATED | -");
   const again = await decideApproval({ campaign_id: id, invite_id: "INV-001", decision: "approve" });
   assert.equal(again.status, 409);
+});
+
+// ---------- manager resolves escalated creators ----------
+
+
+test("resolve: confirm an escalated creator (capped at max), decline, message, resume", async () => {
+  const id = await start(5);
+  for (const inv of ["INV-001", "INV-002", "INV-003", "INV-004"]) await reply(inv, "Yes but I need exclusivity");
+  await resolveEscalation({ campaign_id: id, invite_id: "INV-004", action: "resume", now: at(2) });
+  assert.equal(await line(id, "INV-004"), "INV-004 | PENDING | -");
+  const over = await resolveEscalation({ campaign_id: id, invite_id: "INV-001", action: "confirm", fee: 20000, now: at(2) });
+  assert.equal(over.status, 400);
+  const ok = await resolveEscalation({ campaign_id: id, invite_id: "INV-001", action: "confirm", fee: 12000, message: "Exclusivity agreed for 30 days.", now: at(2) });
+  assert.ok(ok.ok);
+  assert.match(outbox.filter((m) => m.to === "c1@creators.test").at(-1)!.text, /confirmed .* at ₹12,000[\s\S]*Exclusivity agreed/);
+  await resolveEscalation({ campaign_id: id, invite_id: "INV-002", action: "decline", now: at(3) });
+  const m = await resolveEscalation({ campaign_id: id, invite_id: "INV-003", action: "message", message: "Can we talk tomorrow?", now: at(4) });
+  assert.ok(m.ok);
+  assert.equal(await line(id, "INV-003"), "INV-003 | ESCALATED | -");
+  await reply("INV-004", "Okay, yes at your fee", 6);
+  assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 12000");
+  assert.equal(await line(id, "INV-002"), "INV-002 | DECLINED | -");
+  assert.equal(await line(id, "INV-004"), "INV-004 | CONFIRMED | 10000");
+  const bad = await resolveEscalation({ campaign_id: id, invite_id: "INV-001", action: "confirm", fee: 1 });
+  assert.equal(bad.status, 409);
 });
