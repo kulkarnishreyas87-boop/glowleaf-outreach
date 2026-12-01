@@ -120,6 +120,8 @@ export async function readReply(text: string, ctx: GeminiContext): Promise<Readi
     ...ai,
     asks_exclusivity: ai.asks_exclusivity || rules.asks_exclusivity,
     asks_usage_rights: ai.asks_usage_rights || rules.asks_usage_rights,
+    // "I'll do it for 12k" is a yes to 12k even if the model files it under "counter".
+    explicit_yes: ai.explicit_yes || (rules.explicit_yes && rules.fee !== null && rules.fee === ai.fee),
   };
   if (rules.intent === "opt_out") merged.intent = "opt_out";
   return merged;
