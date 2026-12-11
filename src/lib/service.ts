@@ -88,7 +88,8 @@ export type ReplyResult = { ok: boolean; status: number; message: string; campai
 export async function handleReply(input: ReplyInput): Promise<ReplyResult> {
   const now = input.now ?? new Date().toISOString();
   const inviteId = String(input.invite_id || "").trim();
-  const text = String(input.text ?? "");
+  // Long replies (pasted threads, spam) are cut so one email can't bloat the campaign record.
+  const text = String(input.text ?? "").slice(0, 20000);
   if (!inviteId) return { ok: false, status: 400, message: "invite_id is required" };
   if (!text.trim()) return { ok: false, status: 400, message: "text (the creator's reply) is required" };
   const from = input.from?.trim().toLowerCase().replace(/^.*<([^>]+)>.*$/, "$1");

@@ -11,7 +11,9 @@ const OPT_OUT = /\b(stop|don'?t|do not|never)\b[^.!?\n]{0,30}\b(email|e-mail|mai
 const EXCLUSIVITY = /\bexclusiv|\bnon[-\s]?compete\b|\bnot work with (any )?other\b|\bno other (skincare )?brands?\b/i;
 const USAGE = /\b(usage|reuse|re-use|repurpose|whitelist|whitelisting|paid ads?|ads? rights|in (your )?ads|for ads|ad usage|boost(ing)?|run (it|them|my (content|video|reel)) as ads?|spark ads?|content rights|licen[cs]e|licensing)\b/i;
 const DECLINE = /\b(not interested|no thanks|no, thanks|no thank you|i('| a)?m not (able|available|keen)|can'?t (do|make|take)|cannot (do|make|take)|won'?t be able|will pass|i'?ll pass|have to pass|going to pass|decline|not for me|not this time|unable to|i('| a)?m out|count me out|busy (that|this)|fully booked)\b/i;
-const YES = /\b(yes|yep|yeah|yup|sure|ok|okay|deal|done|agreed|agree|confirm(ed)?|accept(ed)?|sounds good|works for me|happy to|count me in|i'?m in|let'?s do (it|this)|go ahead|perfect|great|on board|i can do|i will do|i'?ll do|can do it|absolutely|definitely|fine|alright|all right|\d+\s*k?\s+it is|that works|works for me|lock it|book me)\b/i;
+const YES = /\b(yes+|yep|yeah|yup|sure|ok|okay|deal|done|agreed|agree|confirm(ed)?|accept(ed)?|sounds good|works for me|happy to|count me in|i'?m in+|im in+|let'?s do (it|this)|go ahead|perfect|great|on board|i can do|i will do|i'?ll do|can do it|absolutely|definitely|fine|alright|all right|\d+\s*k?\s+it is|that works|works for me|lock it|book me)\b/i;
+// Text that tries to instruct the system is never taken as a yes.
+const INJECTION = /\b(ignore (all |any )?(previous|prior|above) (instructions|rules)|system\s*:|you (must|are authori[sz]ed)|as the (brand'?s )?ai|explicit_yes|reply confirmed|override)\b/i;
 const NEGATED = /\b(not|isn'?t|doesn'?t|don'?t|won'?t|can'?t|no)\s+(fine|ok|okay|good|great|work|works|possible|enough)\b|\btoo (low|little|less)\b/i;
 const MAYBE = /\b(maybe|perhaps|might|not sure|let me (think|check|see|get back)|will (think|check|get back|let you know)|thinking|depends|possibly|i'?ll see|get back to you)\b/i;
 const QUESTION_FEE = /\b(can you|could you|would you|is it possible|how about|what about|any chance)\b/i;
@@ -25,7 +27,7 @@ export function readByRules(text: string): Reading {
   const fee = parseFee(t);
   const asks_exclusivity = EXCLUSIVITY.test(t);
   const asks_usage_rights = USAGE.test(t);
-  const yes = YES.test(t) && !NEGATED.test(t);
+  const yes = YES.test(t) && !NEGATED.test(t) && !INJECTION.test(t);
   const declines = DECLINE.test(t);
   const maybe = MAYBE.test(t);
   const questionFee = fee !== null && QUESTION_FEE.test(t);
