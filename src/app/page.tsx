@@ -29,7 +29,7 @@ export default function Dashboard() {
         <div className="steps">
           <div className="step"><b>1 · Upload</b>Roster is checked first. Errors stop everything.</div>
           <div className="step"><b>2 · Offer</b>Each creator gets the standard fee by email.</div>
-          <div className="step"><b>3 · Negotiate</b>Firm by default. Fee raises need your approval.</div>
+          <div className="step"><b>3 · Negotiate</b>Agrees up to your approved max, one final offer, then a polite no. Optional firm mode waits for your approval.</div>
           <div className="step"><b>4 · Report</b>One summary: confirmed, declined, escalated, no response.</div>
         </div>
         <div className="row">

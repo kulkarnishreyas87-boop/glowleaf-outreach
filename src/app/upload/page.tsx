@@ -13,7 +13,7 @@ export default function UploadPage() {
   const [busy, setBusy] = useState(false);
   const [fail, setFail] = useState<Fail | null>(null);
   const [fast, setFast] = useState(false);
-  const [style, setStyle] = useState<"firm" | "standard">("firm");
+  const [style, setStyle] = useState<"firm" | "standard">("standard");
   const [over, setOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
