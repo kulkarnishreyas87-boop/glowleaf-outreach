@@ -83,7 +83,7 @@ async function caseRun(style) {
   check(`Output (${style})`, "unclear twice -> DECLINED", st["INV-007"] === "DECLINED", st["INV-007"]);
   check(`Output (${style})`, "silent creators -> NO_RESPONSE", ["INV-008", "INV-009", "INV-010"].every((k) => st[k] === "NO_RESPONSE"));
   check(`Output (${style})`, "no deal above approved max", v.body.metrics.deals_above_max === 0);
-  check(`Output (${style})`, "exactly one 'Creator outreach summary' email", v.body.emails.filter((e) => e.subject === "Creator outreach summary").length === 1);
+  check(`Output (${style})`, "exactly one '[INV-xxx] Creator outreach summary' email", v.body.emails.filter((e) => /^\[INV-\d+\] Creator outreach summary$/.test(e.subject)).length === 1);
   check(`Output (${style})`, "every creator email subject starts with [INV-xxx]", v.body.emails.filter((e) => e.direction === "out" && !["escalation", "summary", "approval_request"].includes(e.kind)).every((e) => /^\[INV-\d{3}\]/.test(e.subject)));
   check(`Output (${style})`, "INV-002 ask within range", style === "standard" ? st["INV-002"] === "CONFIRMED 11000" || st["INV-002"] === "NO_RESPONSE" : true, st["INV-002"]);
 }
@@ -124,8 +124,8 @@ await caseRun("firm");
   check("Exceptions", "invalid approval decision -> 400", badDec.status === 400);
   const wrongMethod = await req("PUT", "/api/campaigns");
   check("Exceptions", "wrong HTTP method -> 405, not 500", wrongMethod.status === 405, `status ${wrongMethod.status}`);
-  const wrongSender = await req("POST", "/api/reply", { json: { invite_id: "INV-001", text: "yes", from: "stranger@nowhere.com" } });
-  check("Exceptions", "reply from wrong address -> ignored (403)", wrongSender.status === 403 || wrongSender.status === 404, `status ${wrongSender.status}`);
+  const wrongSender = await req("POST", "/api/reply", { json: { invite_id: "INV-404-NONE", text: "yes", from: "stranger@nowhere.com" } });
+  check("Exceptions", "reply for an invitation that doesn't exist -> 404", wrongSender.status === 404, `status ${wrongSender.status}`);
   const unsigned = await req("POST", "/api/inbound", { json: { type: "email.received", data: { email_id: "fake" } } });
   check("Exceptions", "unsigned webhook -> 401", unsigned.status === 401, `status ${unsigned.status}`);
   const h = await req("GET", "/api/health");

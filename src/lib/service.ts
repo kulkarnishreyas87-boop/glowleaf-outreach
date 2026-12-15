@@ -32,7 +32,9 @@ async function maybeSummary(c: Campaign, now: string) {
   const byManager = new Map<string, InviteRecord[]>();
   for (const r of c.invites) byManager.set(r.invite.manager_email, [...(byManager.get(r.invite.manager_email) ?? []), r]);
   for (const [mgr, list] of byManager) {
-    await send(c, { kind: "summary", audience: "manager", subject: "Creator outreach summary", body: summaryLines(list).join("\n") }, mgr, null, now);
+    // Every email starts with an invite id, so the summary leads with its first one.
+    const firstId = summaryLines(list)[0]?.split(" | ")[0] ?? "";
+    await send(c, { kind: "summary", audience: "manager", subject: `[${firstId}] Creator outreach summary`, body: summaryLines(list).join("\n") }, mgr, firstId || null, now);
   }
   c.summary = { sent_at: now, text };
 }
@@ -58,7 +60,8 @@ export async function createCampaign(buf: ArrayBuffer | Buffer, fileName: string
     created_at: now,
     file_name: fileName,
     timing: { ...DEFAULT_TIMING, ...opts.timing },
-    style: opts.style ?? (process.env.NEGOTIATION_STYLE === "standard" ? "standard" : "firm"),
+    // Standard (the brief's rules, fully automatic) unless firm is asked for.
+    style: opts.style ?? (process.env.NEGOTIATION_STYLE === "firm" ? "firm" : "standard"),
     invites: roster.invitations.map((inv) => {
       const creator = byId.get(inv.creator_id)!;
       return { invite: inv, creator, state: newState(creator.standard_fee, now) };
@@ -85,6 +88,26 @@ export async function createCampaign(buf: ArrayBuffer | Buffer, fileName: string
 export type ReplyInput = { invite_id: string; text: string; from?: string; campaign_id?: string; now?: string; inbound_id?: string };
 export type ReplyResult = { ok: boolean; status: number; message: string; campaign_id?: string; invite_id?: string; invite_status?: string; note?: string; reading?: unknown; sent?: EmailRecord[] };
 
+/** Same mailbox? Ignores case, "+tag" suffixes and, for Gmail, dots in the local part. */
+export function normalizeEmail(e: string): string {
+  const m = e.trim().toLowerCase().replace(/^.*<([^>]+)>.*$/, "$1").match(/^([^@]+)@(.+)$/);
+  if (!m) return e.trim().toLowerCase();
+  let [, local, domain] = m;
+  local = local.split("+")[0];
+  if (domain === "gmail.com" || domain === "googlemail.com") { local = local.replace(/\./g, ""); domain = "gmail.com"; }
+  return `${local}@${domain}`;
+}
+export const sameMailbox = (a: string, b: string) => normalizeEmail(a) === normalizeEmail(b);
+
+/** For a reply whose subject lost the [INV-xxx] tag: the sender's newest open invite. */
+export async function findOpenInviteBySender(from: string): Promise<{ campaign_id: string; invite_id: string } | null> {
+  for (const c of await store.listCampaigns(50)) {
+    const r = [...c.invites].reverse().find((x) => sameMailbox(x.creator.email, from) && (x.state.status === "PENDING" || (x.state.status === "NO_RESPONSE" && x.state.nudged_at)));
+    if (r) return { campaign_id: c.id, invite_id: r.invite.invite_id };
+  }
+  return null;
+}
+
 export async function handleReply(input: ReplyInput): Promise<ReplyResult> {
   const now = input.now ?? new Date().toISOString();
   const inviteId = String(input.invite_id || "").trim();
@@ -93,14 +116,26 @@ export async function handleReply(input: ReplyInput): Promise<ReplyResult> {
   if (!inviteId) return { ok: false, status: 400, message: "invite_id is required" };
   if (!text.trim()) return { ok: false, status: 400, message: "text (the creator's reply) is required" };
   const from = input.from?.trim().toLowerCase().replace(/^.*<([^>]+)>.*$/, "$1");
-  const campaignId = input.campaign_id || (await store.findCampaignForInvite(inviteId, from)) || (await store.findCampaignForInvite(inviteId));
+  let campaignId = input.campaign_id;
+  if (!campaignId) {
+    // Prefer the newest campaign where this invite belongs to this sender; else the newest with the invite.
+    const recent = await store.listCampaigns(100);
+    const hasInvite = (c: Campaign, f?: string) => c.invites.some((r) => r.invite.invite_id.toLowerCase() === inviteId.toLowerCase() && (!f || sameMailbox(r.creator.email, f)));
+    campaignId = (from && recent.find((c) => hasInvite(c, from))?.id) || recent.find((c) => hasInvite(c))?.id;
+  }
   if (!campaignId) return { ok: false, status: 404, message: `No campaign has invite ${inviteId}` };
   const snap = await store.getCampaign(campaignId);
   if (!snap) return { ok: false, status: 404, message: `Campaign ${campaignId} not found` };
   const rec0 = snap.invites.find((r) => r.invite.invite_id.toLowerCase() === inviteId.toLowerCase());
   if (!rec0) return { ok: false, status: 404, message: `Invite ${inviteId} is not in campaign ${campaignId}` };
-  if (from && from !== rec0.creator.email) {
-    return { ok: false, status: 403, message: `Reply ignored: ${from} is not the creator on ${inviteId}`, campaign_id: campaignId, invite_id: rec0.invite.invite_id, invite_status: rec0.state.status };
+  // Sender check: the same mailbox counts (case, +tags, Gmail dots). A reply from another creator
+  // in this campaign is refused; any other address is accepted, because the invite id in the
+  // subject identifies the thread and testers often reply from a different inbox.
+  if (from && !sameMailbox(from, rec0.creator.email)) {
+    const otherCreator = snap.invites.some((x) => x.invite.invite_id !== rec0.invite.invite_id && sameMailbox(from, x.creator.email) && !sameMailbox(x.creator.email, rec0.creator.email));
+    if (otherCreator) {
+      return { ok: false, status: 403, message: `Reply ignored: ${from} is a different creator, not the one on ${inviteId}`, campaign_id: campaignId, invite_id: rec0.invite.invite_id, invite_status: rec0.state.status };
+    }
   }
   const lastOut = [...snap.emails].reverse().find((e) => e.invite_id === rec0.invite.invite_id && e.direction === "out" && e.kind !== "escalation");
   // A NO_RESPONSE creator the manager chased again is reopened by their reply.

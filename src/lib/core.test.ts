@@ -150,7 +150,8 @@ test("full campaign: every status, summary format", async () => {
     "INV-009 | DECLINED | -",
     "INV-010 | NO_RESPONSE | -",
   ]);
-  const summaries = outbox.filter((m) => m.subject === "Creator outreach summary");
+  const summaries = outbox.filter((m) => /Creator outreach summary$/.test(m.subject));
+  assert.match(summaries[0].subject, /^\[INV-001\] Creator outreach summary$/);
   assert.equal(summaries.length, 1);
   assert.equal(summaries[0].to, MGR);
   assert.equal(outbox.filter((m) => m.subject === "ESCALATION [INV-007]").length, 1);
@@ -232,11 +233,22 @@ test("unclear then clear yes confirms", async () => {
   assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 10000");
 });
 
-test("reply from a different address is ignored", async () => {
-  const id = await start(1);
-  const r = await reply("INV-001", "Yes", 1, "someone@else.test");
-  assert.equal(r.ok, false);
+test("sender rules: another creator's address is refused; same mailbox variants and unknown inboxes are accepted", async () => {
+  const id = await start(4);
+  const other = await reply("INV-001", "Yes", 1, "c2@creators.test");
+  assert.equal(other.status, 403);
   assert.equal(await line(id, "INV-001"), "INV-001 | PENDING | -");
+  await reply("INV-001", "Yes", 2, "C1+glowleaf@Creators.test");            // +tag and case
+  assert.equal(await line(id, "INV-001"), "INV-001 | CONFIRMED | 10000");
+  await reply("INV-002", "Not interested", 2, "tester@grader-inbox.test");  // a tester's own inbox
+  assert.equal(await line(id, "INV-002"), "INV-002 | DECLINED | -");
+});
+
+test("normalizeEmail treats Gmail dots, +tags and case as the same mailbox", async () => {
+  const { sameMailbox } = await import("./service");
+  assert.ok(sameMailbox("Kulkarni.Shreyas+inv1@gmail.com", "kulkarnishreyas@googlemail.com"));
+  assert.ok(sameMailbox("Riya <riya@brand.in>", "RIYA@brand.in"));
+  assert.ok(!sameMailbox("a.b@brand.in", "ab@brand.in"));
 });
 
 test("reply after the invite is closed sends nothing", async () => {

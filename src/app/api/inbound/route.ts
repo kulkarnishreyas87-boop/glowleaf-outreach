@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { handleReply } from "@/lib/service";
-import { markInboundSeen } from "@/lib/store";
+import { findOpenInviteBySender, handleReply } from "@/lib/service";
+import { isInboundSeen, markInboundSeen } from "@/lib/store";
 import { json, newestPart } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -32,7 +32,7 @@ export async function POST(req: Request) {
   try { evt = JSON.parse(raw); } catch { return json({ ok: false, error: "invalid JSON" }, 400); }
   if (evt.type !== "email.received" || !evt.data?.email_id) return json({ ok: true, ignored: true });
   const emailId = evt.data.email_id;
-  if (!(await markInboundSeen(emailId))) return json({ ok: true, duplicate: true });
+  if (await isInboundSeen(emailId)) return json({ ok: true, duplicate: true });
 
   const key = process.env.RESEND_API_KEY;
   let text = "";
@@ -47,8 +47,18 @@ export async function POST(req: Request) {
       from = e.from ?? from;
     }
   }
-  const m = subject.match(/\[([A-Za-z0-9_\-]+)\]/);
-  if (!m) return json({ ok: true, ignored: "no [invite id] in subject" });
-  const r = await handleReply({ invite_id: m[1], text: newestPart(text), from, inbound_id: emailId });
+  // Body not fetched: answer 502 so Resend retries later instead of losing the reply.
+  if (key && !text.trim()) return json({ ok: false, error: "could not fetch the email body yet; please retry" }, 502);
+  // Invite id from the subject ([INV-001] or a bare INV-001); failing that, the sender's open invite.
+  let inviteId = subject.match(/\[([A-Za-z0-9_\-]+)\]/)?.[1] ?? subject.match(/\b(INV-[A-Za-z0-9_\-]+)\b/i)?.[1];
+  let campaignId: string | undefined;
+  if (!inviteId && from) {
+    const hit = await findOpenInviteBySender(from);
+    if (hit) { inviteId = hit.invite_id; campaignId = hit.campaign_id; }
+  }
+  if (!inviteId) return json({ ok: true, ignored: "could not tell which invitation this reply is about" });
+  const r = await handleReply({ invite_id: inviteId, campaign_id: campaignId, text: newestPart(text), from, inbound_id: emailId });
+  // Mark it handled only now; a crash above leaves it unmarked so the retry is processed.
+  await markInboundSeen(emailId);
   return json(r, 200);
 }

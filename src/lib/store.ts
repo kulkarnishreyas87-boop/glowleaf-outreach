@@ -108,6 +108,13 @@ export async function isDnc(email: string): Promise<boolean> {
   return r.rowCount! > 0;
 }
 
+export async function isInboundSeen(id: string): Promise<boolean> {
+  if (!usingDb()) return mem.seen.has(id);
+  const p = await db();
+  const r = await p.query(`SELECT 1 FROM inbound_seen WHERE id = $1`, [id]);
+  return (r.rowCount ?? 0) > 0;
+}
+
 /** Returns true the first time an inbound id is seen (webhook retries are ignored). */
 export async function markInboundSeen(id: string): Promise<boolean> {
   if (!usingDb()) { if (mem.seen.has(id)) return false; mem.seen.add(id); return true; }
